@@ -1,0 +1,189 @@
+"use client";
+
+import React, { useState } from "react";
+import { useApp } from "@/context/AppContext";
+import {
+  Menu,
+  Bell,
+  Search,
+  User,
+  Shield,
+  GraduationCap,
+  Wrench,
+  ChevronDown,
+} from "lucide-react";
+import Link from "next/link";
+
+interface NavbarProps {
+  onToggleSidebar: () => void;
+}
+
+export function Navbar({ onToggleSidebar }: NavbarProps) {
+  const { currentUser, currentRole, switchRole } = useApp();
+  const [showRoleDropdown, setShowRoleDropdown] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  return (
+    <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between">
+      {/* Left side: Mobile menu toggle + breadcrumb / search */}
+      <div className="flex items-center gap-4">
+        <button
+          onClick={onToggleSidebar}
+          className="lg:hidden p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+          aria-label="Toggle navigation"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
+        <div className="hidden sm:flex items-center text-sm font-medium text-slate-700">
+          <span className="text-slate-400">Portal /</span>
+          <span className="ml-1 capitalize text-blue-700 font-semibold">
+            {currentRole} Center
+          </span>
+        </div>
+      </div>
+
+      {/* Right side: Notifications, Role selector, User profile */}
+      <div className="flex items-center gap-3">
+        {/* Quick Submit button for students */}
+        {currentRole === "student" && (
+          <Link
+            href="/student/new"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg shadow-sm transition-colors"
+          >
+            <span>+ Submit Complaint</span>
+          </Link>
+        )}
+
+        {/* Notification Bell */}
+        <div className="relative">
+          <button
+            onClick={() => setShowNotifications(!showNotifications)}
+            className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg relative transition-colors"
+            title="Notifications"
+          >
+            <Bell className="w-5 h-5" />
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full ring-2 ring-white"></span>
+          </button>
+
+          {showNotifications && (
+            <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 text-xs">
+              <div className="px-4 py-2 border-b border-slate-100 font-semibold text-slate-900 flex justify-between items-center">
+                <span>Recent System Alerts</span>
+                <span className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-normal">
+                  3 New
+                </span>
+              </div>
+              <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                <div className="p-3 hover:bg-slate-50 transition-colors">
+                  <p className="font-semibold text-slate-800">
+                    CMP-2026-101 in progress
+                  </p>
+                  <p className="text-slate-500 mt-0.5">
+                    Plumber Suresh Nair arrived at Block B 2nd floor corridor.
+                  </p>
+                  <span className="text-[10px] text-slate-400 mt-1 block">
+                    10 mins ago
+                  </span>
+                </div>
+                <div className="p-3 hover:bg-slate-50 transition-colors">
+                  <p className="font-semibold text-slate-800">
+                    CMP-2026-102 priority critical
+                  </p>
+                  <p className="text-slate-500 mt-0.5">
+                    AI detected electrical arc hazard in Room 304.
+                  </p>
+                  <span className="text-[10px] text-slate-400 mt-1 block">
+                    35 mins ago
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* User Pill / Role Indicator */}
+        <div className="relative">
+          <button
+            onClick={() => setShowRoleDropdown(!showRoleDropdown)}
+            className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50/50 hover:bg-slate-100/80 transition-all text-xs"
+          >
+            <div className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs">
+              {currentUser.name[0]}
+            </div>
+            <div className="text-left hidden md:block">
+              <p className="font-semibold text-slate-900 leading-tight">
+                {currentUser.name}
+              </p>
+              <p className="text-[10px] text-slate-500 uppercase tracking-wider font-medium">
+                {currentUser.role}
+              </p>
+            </div>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
+          </button>
+
+          {showRoleDropdown && (
+            <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+              <div className="px-3 py-2 border-b border-slate-100">
+                <p className="font-semibold text-slate-800">{currentUser.name}</p>
+                <p className="text-[11px] text-slate-500">{currentUser.email}</p>
+              </div>
+
+              <div className="p-1">
+                <p className="px-2.5 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  Switch Active Role
+                </p>
+                <button
+                  onClick={() => {
+                    switchRole("student");
+                    setShowRoleDropdown(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left hover:bg-slate-100 ${
+                    currentRole === "student" ? "text-blue-600 font-semibold" : "text-slate-700"
+                  }`}
+                >
+                  <GraduationCap className="w-4 h-4" />
+                  <span>Student (Aarav)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    switchRole("staff");
+                    setShowRoleDropdown(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left hover:bg-slate-100 ${
+                    currentRole === "staff" ? "text-amber-600 font-semibold" : "text-slate-700"
+                  }`}
+                >
+                  <Wrench className="w-4 h-4" />
+                  <span>Staff (Suresh - Plumbing)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    switchRole("admin");
+                    setShowRoleDropdown(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left hover:bg-slate-100 ${
+                    currentRole === "admin" ? "text-indigo-600 font-semibold" : "text-slate-700"
+                  }`}
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>Admin (Dr. Ananya Sen)</span>
+                </button>
+              </div>
+
+              <div className="border-t border-slate-100 p-1">
+                <Link
+                  href="/login"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-rose-600 hover:bg-rose-50"
+                >
+                  <span>Sign Out</span>
+                </Link>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
