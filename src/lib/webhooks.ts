@@ -124,14 +124,33 @@ export function signWebhookPayload(
     .digest("hex");
 }
 
+function getAdminSupabase() {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (
+    supabaseUrl &&
+    !supabaseUrl.includes("your-project") &&
+    serviceKey &&
+    !serviceKey.includes("your-supabase")
+  ) {
+    return createClient(supabaseUrl, serviceKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+  }
+  return null;
+}
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /**
  * Registers a new webhook subscription
  */
-export function addWebhookSubscription(
+export async function addWebhookSubscription(
   url: string,
   eventTypes: WebhookEventType[],
   secret?: string
-): WebhookSubscription {
+): Promise<WebhookSubscription> {
   const validation = validateWebhookUrl(url);
   if (!validation.valid) {
     throw new Error(validation.error);
@@ -148,34 +167,151 @@ export function addWebhookSubscription(
     createdAt: new Date().toISOString(),
   };
 
+  const supabase = getAdminSupabase();
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from("webhook_subscriptions")
+        .insert({
+          url: sub.url,
+          secret: sub.secret,
+          event_types: sub.eventTypes,
+          is_active: true,
+        })
+        .select()
+        .single();
+      if (data) {
+        sub.id = data.id;
+        sub.createdAt = data.created_at;
+      }
+    } catch {
+      // fallback to memory
+    }
+  }
+
   inMemorySubscriptions.push(sub);
   return sub;
 }
 
-export function getWebhookSubscriptions(): WebhookSubscription[] {
+export async function getWebhookSubscriptions(): Promise<WebhookSubscription[]> {
+  const supabase = getAdminSupabase();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("webhook_subscriptions")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (!error && data && data.length > 0) {
+        return data.map((row) => ({
+          id: row.id,
+          url: row.url,
+          secret: row.secret,
+          eventTypes: row.event_types as WebhookEventType[],
+          isActive: row.is_active,
+          createdAt: row.created_at,
+        }));
+      }
+    } catch {
+      // fallback
+    }
+  }
   return inMemorySubscriptions;
 }
 
-export function getWebhookLogs(): WebhookLog[] {
+export async function getWebhookLogs(): Promise<WebhookLog[]> {
+  const supabase = getAdminSupabase();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("webhook_logs")
+        .select("*")
+        .order("dispatched_at", { ascending: false })
+        .limit(50);
+      if (!error && data && data.length > 0) {
+        return data.map((row) => ({
+          id: row.id,
+          webhookId: row.webhook_id,
+          url: row.target_url || "",
+          event: row.event as WebhookEventType,
+          payload: row.payload,
+          responseStatus: row.response_status,
+          responseBody: row.response_body,
+          errorMessage: row.error_message,
+          dispatchedAt: row.dispatched_at,
+          durationMs: row.duration_ms || 0,
+          success: row.success,
+        }));
+      }
+    } catch {
+      // fallback
+    }
+  }
   return inMemoryLogs;
 }
 
-export function deleteWebhookSubscription(id: string): boolean {
+export async function deleteWebhookSubscription(id: string): Promise<boolean> {
+  let deleted = false;
   const index = inMemorySubscriptions.findIndex((s) => s.id === id);
   if (index !== -1) {
     inMemorySubscriptions.splice(index, 1);
-    return true;
+    deleted = true;
   }
-  return false;
+
+  const supabase = getAdminSupabase();
+  if (supabase && UUID_REGEX.test(id)) {
+    try {
+      const { error } = await supabase
+        .from("webhook_subscriptions")
+        .delete()
+        .eq("id", id);
+      if (!error) deleted = true;
+    } catch {
+      // ignore
+    }
+  }
+  return deleted;
 }
 
-export function toggleWebhookSubscription(id: string): WebhookSubscription | null {
+export async function toggleWebhookSubscription(
+  id: string
+): Promise<WebhookSubscription | null> {
   const sub = inMemorySubscriptions.find((s) => s.id === id);
   if (sub) {
     sub.isActive = !sub.isActive;
-    return sub;
   }
-  return null;
+
+  const supabase = getAdminSupabase();
+  if (supabase && UUID_REGEX.test(id)) {
+    try {
+      const { data } = await supabase
+        .from("webhook_subscriptions")
+        .select("*")
+        .eq("id", id)
+        .single();
+      if (data) {
+        const nextActive = !data.is_active;
+        const { data: updated } = await supabase
+          .from("webhook_subscriptions")
+          .update({ is_active: nextActive })
+          .eq("id", id)
+          .select()
+          .single();
+        if (updated) {
+          return {
+            id: updated.id,
+            url: updated.url,
+            secret: updated.secret,
+            eventTypes: updated.event_types,
+            isActive: updated.is_active,
+            createdAt: updated.created_at,
+          };
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }
+  return sub || null;
 }
 
 /**
@@ -193,11 +329,13 @@ export async function dispatchWebhookEvent(
   };
 
   const payloadString = JSON.stringify(payload);
-  const matchingSubs = inMemorySubscriptions.filter(
+  const allSubs = await getWebhookSubscriptions();
+  const matchingSubs = allSubs.filter(
     (s) => s.isActive && s.eventTypes.includes(event)
   );
 
   const deliveryLogs: WebhookLog[] = [];
+  const supabase = getAdminSupabase();
 
   for (const sub of matchingSubs) {
     const startTime = Date.now();
@@ -251,6 +389,25 @@ export async function dispatchWebhookEvent(
       durationMs,
       success,
     };
+
+    if (supabase && UUID_REGEX.test(sub.id)) {
+      try {
+        await supabase.from("webhook_logs").insert({
+          webhook_id: sub.id,
+          target_url: sub.url,
+          event,
+          payload,
+          response_status: responseStatus || null,
+          response_body: log.responseBody || null,
+          error_message: errorMessage || null,
+          duration_ms: durationMs,
+          success,
+          dispatched_at: timestamp,
+        });
+      } catch {
+        // ignore DB error
+      }
+    }
 
     inMemoryLogs.unshift(log);
     deliveryLogs.push(log);

@@ -1,5 +1,10 @@
 import { createClient } from "./client";
-import { ComplaintCategory, ComplaintPriority, ComplaintStatus } from "@/types";
+import {
+  ComplaintCategory,
+  ComplaintPriority,
+  ComplaintStatus,
+  ComplaintAiAnalysis,
+} from "@/types";
 
 export interface CreateComplaintInput {
   title: string;
@@ -19,23 +24,28 @@ export interface CreateComplaintInput {
 
 /**
  * Creates a new complaint in Supabase database.
- * If user is authenticated, uses their auth.uid(); otherwise connects to the demo profile.
  */
 export async function createComplaintInDb(input: CreateComplaintInput) {
   const supabase = createClient();
 
-  // 1. Get current logged in user
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   const studentId = user?.id;
+  if (!studentId) {
+    throw new Error("User must be signed in to insert complaint into Supabase.");
+  }
 
-  // 2. Insert complaint record
   const { data: complaint, error } = await supabase
     .from("complaints")
     .insert({
+      ticket_number: "", // trigger auto-generates CMP-YYYY-XXXX
       student_id: studentId,
+      student_name: user.user_metadata?.full_name || user.email,
+      student_email: user.email,
+      student_phone: user.user_metadata?.phone || null,
+      department: user.user_metadata?.department || "General",
       title: input.title,
       description: input.description,
       category: input.category,
@@ -58,7 +68,6 @@ export async function createComplaintInDb(input: CreateComplaintInput) {
     throw new Error(error.message);
   }
 
-  // 3. Create initial status history entry
   await supabase.from("complaint_updates").insert({
     complaint_id: complaint.id,
     user_id: studentId,
@@ -102,19 +111,19 @@ export async function fetchComplaintsFromDb() {
 }
 
 /**
- * Updates complaint status and appends an entry to complaint_updates.
+ * Updates complaint status, appends audit entry, and creates student notification.
  */
 export async function updateComplaintStatusInDb(
   complaintId: string,
   newStatus: ComplaintStatus,
-  remarks: string
+  remarks: string,
+  isInternal: boolean = false
 ) {
   const supabase = createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // 1. Fetch current status
   const { data: current } = await supabase
     .from("complaints")
     .select("status, student_id, ticket_number")
@@ -123,7 +132,6 @@ export async function updateComplaintStatusInDb(
 
   const previousStatus = current?.status || "pending";
 
-  // 2. Update complaint
   const { error: updateError } = await supabase
     .from("complaints")
     .update({
@@ -137,18 +145,16 @@ export async function updateComplaintStatusInDb(
     throw new Error(updateError.message);
   }
 
-  // 3. Add to complaint_updates audit log
   await supabase.from("complaint_updates").insert({
     complaint_id: complaintId,
     user_id: user?.id,
     previous_status: previousStatus,
     new_status: newStatus,
     remarks: remarks || `Status changed to ${newStatus}.`,
-    is_internal: false,
+    is_internal: isInternal,
   });
 
-  // 4. Create in-app notification for the student
-  if (current?.student_id) {
+  if (!isInternal && current?.student_id) {
     await supabase.from("notifications").insert({
       user_id: current.student_id,
       complaint_id: complaintId,
@@ -160,7 +166,7 @@ export async function updateComplaintStatusInDb(
 }
 
 /**
- * Assigns maintenance staff to a complaint.
+ * Assigns maintenance staff to a complaint and notifies student & staff.
  */
 export async function assignStaffInDb(
   complaintId: string,
@@ -172,7 +178,12 @@ export async function assignStaffInDb(
     data: { user },
   } = await supabase.auth.getUser();
 
-  // 1. Update complaints table
+  const { data: current } = await supabase
+    .from("complaints")
+    .select("status, student_id, ticket_number, title")
+    .eq("id", complaintId)
+    .single();
+
   const { error } = await supabase
     .from("complaints")
     .update({
@@ -186,7 +197,6 @@ export async function assignStaffInDb(
     throw new Error(error.message);
   }
 
-  // 2. Insert into complaint_assignments table
   await supabase.from("complaint_assignments").insert({
     complaint_id: complaintId,
     staff_id: staffId,
@@ -195,14 +205,104 @@ export async function assignStaffInDb(
     is_active: true,
   });
 
-  // 3. Insert audit log in complaint_updates
   await supabase.from("complaint_updates").insert({
     complaint_id: complaintId,
     user_id: user?.id,
-    previous_status: "pending",
+    previous_status: current?.status || "pending",
     new_status: "assigned",
-    remarks: `Dispatched to technician.`,
+    remarks: notes || "Dispatched to maintenance technician.",
     is_internal: false,
+  });
+
+  if (current?.student_id) {
+    await supabase.from("notifications").insert({
+      user_id: current.student_id,
+      complaint_id: complaintId,
+      title: `Technician Assigned: ${current.ticket_number}`,
+      message: `A maintenance technician has been dispatched to your ticket.`,
+      is_read: false,
+    });
+  }
+
+  await supabase.from("notifications").insert({
+    user_id: staffId,
+    complaint_id: complaintId,
+    title: `New Work Order: ${current?.ticket_number || ""}`,
+    message: current?.title || "You have been assigned a new maintenance complaint.",
+    is_read: false,
   });
 }
 
+export async function updatePriorityInDb(
+  complaintId: string,
+  priority: ComplaintPriority
+) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("complaints")
+    .update({ priority, updated_at: new Date().toISOString() })
+    .eq("id", complaintId);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateCategoryInDb(
+  complaintId: string,
+  category: ComplaintCategory
+) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("complaints")
+    .update({ category, updated_at: new Date().toISOString() })
+    .eq("id", complaintId);
+  if (error) throw new Error(error.message);
+}
+
+export async function saveAiAnalysisInDb(
+  complaintId: string,
+  analysis: ComplaintAiAnalysis
+) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("complaints")
+    .update({
+      ai_suggested_category: analysis.suggestedCategory,
+      ai_suggested_priority: analysis.suggestedPriority,
+      ai_summary: analysis.summary,
+      ai_suggested_actions: analysis.recommendedActions,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", complaintId);
+  if (error) throw new Error(error.message);
+}
+
+export async function fetchNotificationsFromDb() {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("notifications")
+    .select(`
+      *,
+      complaint:complaint_id (ticket_number)
+    `)
+    .order("created_at", { ascending: false })
+    .limit(30);
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+export async function markNotificationReadInDb(notificationId: string) {
+  const supabase = createClient();
+  await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("id", notificationId);
+}
+
+export async function fetchProfilesFromDb() {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return data;
+}

@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateApiRequest, apiErrorResponse } from "@/lib/api-auth";
-import { getApiComplaints, updateApiComplaints } from "@/lib/api-store";
-import { ComplaintStatus, ComplaintUpdate } from "@/types";
+import { dbUpdateComplaintStatus } from "@/lib/db-service";
+import { ComplaintStatus } from "@/types";
 import { dispatchWebhookEvent } from "@/lib/webhooks";
 import { UpdateStatusSchema } from "@/lib/validations";
 
 /**
  * PATCH /api/complaints/[id]/status
- * Updates the status of a complaint and appends an audit update
+ * Updates the status of a complaint in Supabase PostgreSQL and appends an audit update
  */
 export async function PATCH(
   req: NextRequest,
@@ -37,46 +37,20 @@ export async function PATCH(
   const body = parsed.data;
   const targetStatus = body.status as ComplaintStatus;
 
-  const complaints = getApiComplaints();
-  const index = complaints.findIndex(
-    (c) =>
-      c.id.toLowerCase() === id.toLowerCase() ||
-      c.ticketNumber.toLowerCase() === id.toLowerCase()
+  const updatedComplaint = await dbUpdateComplaintStatus(
+    id,
+    targetStatus,
+    body.remarks,
+    auth.keyInfo?.name || "API External Client",
+    body.isInternal
   );
 
-  if (index === -1) {
+  if (!updatedComplaint) {
     return apiErrorResponse(
       `Complaint with ID or Ticket Number '${id}' was not found.`,
       404
     );
   }
-
-  const current = complaints[index];
-  const previousStatus = current.status;
-  const timestamp = new Date().toISOString();
-
-  const newUpdate: ComplaintUpdate = {
-    id: `upd-${Date.now()}`,
-    complaintId: current.id,
-    userId: "api-client",
-    userName: auth.keyInfo?.name || "API External Client",
-    userRole: "admin",
-    previousStatus,
-    newStatus: targetStatus,
-    remarks: body.remarks?.trim() || `Status updated to ${targetStatus} via REST API.`,
-    createdAt: timestamp,
-  };
-
-  const updatedComplaint = {
-    ...current,
-    status: targetStatus,
-    updatedAt: timestamp,
-    resolvedAt: targetStatus === "resolved" ? timestamp : current.resolvedAt,
-    updates: [newUpdate, ...current.updates],
-  };
-
-  complaints[index] = updatedComplaint;
-  updateApiComplaints([...complaints]);
 
   // Dispatch Webhooks
   dispatchWebhookEvent("complaint.status_updated", updatedComplaint).catch(console.error);

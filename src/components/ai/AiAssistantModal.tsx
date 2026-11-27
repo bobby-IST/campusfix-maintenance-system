@@ -235,7 +235,7 @@ export function AiAssistantModal({
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
             <span className="text-[10px] text-slate-400">
-              Source: {analysis.source === "gemini_api" ? "Google Gemini 2.5 Flash" : "Campus AI Engine"}
+              Source: {analysis.source === "gemini_api" ? "Google Gemini 3.8 Flash" : "Campus AI Engine"}
             </span>
             <button
               type="button"

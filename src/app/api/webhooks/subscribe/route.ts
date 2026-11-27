@@ -6,6 +6,7 @@ import {
   getWebhookLogs,
   WebhookEventType,
 } from "@/lib/webhooks";
+import { WebhookSubscribeSchema } from "@/lib/validations";
 
 const validEventTypes: WebhookEventType[] = [
   "complaint.submitted",
@@ -24,9 +25,14 @@ export async function GET(req: NextRequest) {
     return apiErrorResponse(auth.error || "Unauthorized", auth.statusCode || 401);
   }
 
+  const [subscriptions, logs] = await Promise.all([
+    getWebhookSubscriptions(),
+    getWebhookLogs(),
+  ]);
+
   return NextResponse.json({
-    subscriptions: getWebhookSubscriptions(),
-    recentDeliveryLogs: getWebhookLogs().slice(0, 20),
+    subscriptions,
+    recentDeliveryLogs: logs.slice(0, 20),
   });
 }
 
@@ -40,27 +46,25 @@ export async function POST(req: NextRequest) {
     return apiErrorResponse(auth.error || "Unauthorized", auth.statusCode || 401);
   }
 
-  const body = await req.json().catch(() => null);
-  if (!body || !body.url) {
-    return apiErrorResponse("Field 'url' is required.", 400);
-  }
-
-  const requestedEvents: WebhookEventType[] = Array.isArray(body.eventTypes)
-    ? body.eventTypes.filter((e: any) => validEventTypes.includes(e))
-    : validEventTypes;
-
-  if (requestedEvents.length === 0) {
+  const rawBody = await req.json().catch(() => null);
+  const parsed = WebhookSubscribeSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return apiErrorResponse(
-      `No valid eventTypes provided. Choose from: ${validEventTypes.join(", ")}`,
+      parsed.error.issues[0]?.message || "Field 'url' is required.",
       400
     );
   }
 
+  const requestedEvents: WebhookEventType[] =
+    parsed.data.eventTypes && parsed.data.eventTypes.length > 0
+      ? parsed.data.eventTypes
+      : validEventTypes;
+
   try {
-    const subscription = addWebhookSubscription(
-      body.url,
+    const subscription = await addWebhookSubscription(
+      parsed.data.url,
       requestedEvents,
-      body.secret
+      parsed.data.secret
     );
 
     return NextResponse.json(
@@ -81,4 +85,3 @@ export async function POST(req: NextRequest) {
     return apiErrorResponse(err.message, 400);
   }
 }
-

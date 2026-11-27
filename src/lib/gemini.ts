@@ -30,10 +30,8 @@ export async function analyzeComplaintWithGemini(
 
   // If a valid Gemini API key is configured, invoke the official Google Gen AI SDK
   if (apiKey && !apiKey.includes("your-gemini-api-key") && apiKey.length > 10) {
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-
-      const prompt = `
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 12000 } });
+    const prompt = `
 You are a senior facility manager and maintenance engineer at a large university college.
 Analyze the following maintenance complaint reported by a student or faculty member and provide an accurate triage assessment.
 
@@ -63,37 +61,45 @@ Prioritization Rules:
 - Low: Cosmetic or non-urgent issues (overflowing trash bin, scuffed paint, loose door handle).
 `;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.2,
-        },
-      });
+    const candidateModels = [
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+    ];
 
-      const responseText = response.text?.trim() || "";
-      if (responseText) {
-        const parsed = JSON.parse(responseText);
-        return {
-          category: parsed.category || "Other",
-          priority: parsed.priority || "Medium",
-          summary: parsed.summary || description.slice(0, 60),
-          suggested_action:
-            parsed.suggested_action ||
-            "Dispatch maintenance technician to inspect the reported area.",
-          recommended_actions:
-            parsed.recommended_actions || [parsed.suggested_action],
-          urgency_rationale: parsed.urgency_rationale,
-          confidence: 0.96,
-          source: "gemini_api",
-        };
+    for (const modelName of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            temperature: 0.2,
+          },
+        });
+
+        const responseText = response.text?.trim() || "";
+        if (responseText) {
+          const parsed = JSON.parse(responseText);
+          return {
+            category: parsed.category || "Other",
+            priority: parsed.priority || "Medium",
+            summary: parsed.summary || description.slice(0, 60),
+            suggested_action:
+              parsed.suggested_action ||
+              "Dispatch maintenance technician to inspect the reported area.",
+            recommended_actions:
+              parsed.recommended_actions || [parsed.suggested_action],
+            urgency_rationale: parsed.urgency_rationale,
+            confidence: 0.96,
+            source: "gemini_api",
+          };
+        }
+      } catch (err: any) {
+        console.warn(
+          `Gemini model ${modelName} unavailable (${err.message}); trying next fallback...`
+        );
       }
-    } catch (err: any) {
-      console.warn(
-        "Gemini API invocation encountered an error, falling back to intelligent rule engine:",
-        err.message
-      );
     }
   }
 

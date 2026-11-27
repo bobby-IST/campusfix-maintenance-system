@@ -23,9 +23,13 @@ const validEvents: WebhookEventType[] = [
  * Returns all webhook subscriptions and delivery logs for the Admin Console
  */
 export async function GET() {
+  const [subscriptions, logs] = await Promise.all([
+    getWebhookSubscriptions(),
+    getWebhookLogs(),
+  ]);
   return NextResponse.json({
-    subscriptions: getWebhookSubscriptions(),
-    logs: getWebhookLogs().slice(0, 50),
+    subscriptions,
+    logs: logs.slice(0, 50),
   });
 }
 
@@ -72,7 +76,7 @@ export async function POST(req: NextRequest) {
       : validEvents;
 
   try {
-    const subscription = addWebhookSubscription(
+    const subscription = await addWebhookSubscription(
       parsed.data.url,
       eventTypes,
       parsed.data.secret
@@ -92,7 +96,7 @@ export async function PATCH(req: NextRequest) {
   if (!body?.id) {
     return apiErrorResponse("Webhook 'id' is required.", 400);
   }
-  const updated = toggleWebhookSubscription(body.id);
+  const updated = await toggleWebhookSubscription(body.id);
   if (!updated) {
     return apiErrorResponse("Webhook subscription not found.", 404);
   }
@@ -109,7 +113,7 @@ export async function DELETE(req: NextRequest) {
   if (!id) {
     return apiErrorResponse("Query parameter 'id' is required.", 400);
   }
-  const deleted = deleteWebhookSubscription(id);
+  const deleted = await deleteWebhookSubscription(id);
   if (!deleted) {
     return apiErrorResponse("Webhook subscription not found.", 404);
   }

@@ -1,6 +1,6 @@
 -- ====================================================================
 -- College Maintenance Complaint and Tracking System
--- Comprehensive Supabase PostgreSQL Schema, RLS & Storage Configuration
+-- Production Supabase PostgreSQL Schema, Triggers, Indexes, RLS & Storage
 -- ====================================================================
 
 -- 1. EXTENSIONS
@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     student_id TEXT,
     employee_id TEXT,
     avatar_url TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -69,15 +70,20 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 CREATE TABLE IF NOT EXISTS public.complaints (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     ticket_number TEXT NOT NULL UNIQUE,
-    student_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+    student_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    student_name TEXT,
+    student_email TEXT,
+    student_phone TEXT,
+    department TEXT,
+    external_source TEXT,
     title TEXT NOT NULL,
     description TEXT NOT NULL,
     category complaint_category NOT NULL DEFAULT 'other',
     priority complaint_priority NOT NULL DEFAULT 'medium',
     status complaint_status NOT NULL DEFAULT 'pending',
     building TEXT NOT NULL,
-    block TEXT NOT NULL,
-    floor TEXT NOT NULL,
+    block TEXT NOT NULL DEFAULT 'Block A',
+    floor TEXT NOT NULL DEFAULT 'Ground Floor',
     room_number TEXT NOT NULL,
     image_urls TEXT[] DEFAULT '{}',
     ai_suggested_category TEXT,
@@ -124,7 +130,7 @@ CREATE TABLE IF NOT EXISTS public.notifications (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Table 6: api_keys (For external college systems & IoT)
+-- Table 6: api_keys (For external college systems & IoT - SHA-256 hashed)
 CREATE TABLE IF NOT EXISTS public.api_keys (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name TEXT NOT NULL,
@@ -141,7 +147,7 @@ CREATE TABLE IF NOT EXISTS public.webhook_subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     url TEXT NOT NULL,
     secret TEXT NOT NULL,
-    event_types TEXT[] NOT NULL DEFAULT '{"complaint.created", "complaint.status_updated", "complaint.resolved"}',
+    event_types TEXT[] NOT NULL DEFAULT '{"complaint.submitted", "complaint.assigned", "complaint.status_updated", "complaint.resolved"}',
     created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -151,15 +157,29 @@ CREATE TABLE IF NOT EXISTS public.webhook_subscriptions (
 CREATE TABLE IF NOT EXISTS public.webhook_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     webhook_id UUID NOT NULL REFERENCES public.webhook_subscriptions(id) ON DELETE CASCADE,
+    target_url TEXT,
     event TEXT NOT NULL,
     payload JSONB NOT NULL,
     response_status INTEGER,
     response_body TEXT,
     error_message TEXT,
+    duration_ms INTEGER,
+    success BOOLEAN NOT NULL DEFAULT FALSE,
     dispatched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 5. AUTOMATIC TICKET NUMBER TRIGGER
+-- 5. INDEXES FOR PRODUCTION PERFORMANCE
+CREATE INDEX IF NOT EXISTS idx_complaints_student_id ON public.complaints(student_id);
+CREATE INDEX IF NOT EXISTS idx_complaints_assigned_to ON public.complaints(assigned_to);
+CREATE INDEX IF NOT EXISTS idx_complaints_status ON public.complaints(status);
+CREATE INDEX IF NOT EXISTS idx_complaints_priority ON public.complaints(priority);
+CREATE INDEX IF NOT EXISTS idx_complaints_created_at ON public.complaints(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_complaint_updates_complaint_id ON public.complaint_updates(complaint_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON public.notifications(user_id, is_read);
+CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON public.api_keys(key_hash);
+CREATE INDEX IF NOT EXISTS idx_webhook_logs_webhook_id ON public.webhook_logs(webhook_id, dispatched_at DESC);
+
+-- 6. AUTOMATIC TRIGGERS
 CREATE OR REPLACE FUNCTION public.set_complaint_ticket_number()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -176,22 +196,44 @@ CREATE TRIGGER trigger_set_complaint_ticket_number
     FOR EACH ROW
     EXECUTE FUNCTION public.set_complaint_ticket_number();
 
--- 6. AUTOMATIC AUTH PROFILE CREATION TRIGGER
+CREATE OR REPLACE FUNCTION public.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at := NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trigger_profiles_updated_at ON public.profiles;
+CREATE TRIGGER trigger_profiles_updated_at
+    BEFORE UPDATE ON public.profiles
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trigger_complaints_updated_at ON public.complaints;
+CREATE TRIGGER trigger_complaints_updated_at
+    BEFORE UPDATE ON public.complaints
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+-- 7. AUTOMATIC AUTH PROFILE CREATION TRIGGER
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
-    INSERT INTO public.profiles (id, email, full_name, role, department, student_id)
+    INSERT INTO public.profiles (id, email, full_name, role, department, phone, student_id)
     VALUES (
         NEW.id,
         NEW.email,
         COALESCE(NEW.raw_user_meta_data->>'full_name', 'Campus User'),
         COALESCE((NEW.raw_user_meta_data->>'role')::user_role, 'student'::user_role),
         COALESCE(NEW.raw_user_meta_data->>'department', 'General'),
+        NEW.raw_user_meta_data->>'phone',
         NEW.raw_user_meta_data->>'student_id'
     )
     ON CONFLICT (id) DO UPDATE SET
         full_name = EXCLUDED.full_name,
         department = EXCLUDED.department,
+        phone = COALESCE(EXCLUDED.phone, public.profiles.phone),
         updated_at = NOW();
     RETURN NEW;
 END;
@@ -203,7 +245,7 @@ CREATE TRIGGER on_auth_user_created
     FOR EACH ROW
     EXECUTE FUNCTION public.handle_new_user();
 
--- 7. HELPER FUNCTIONS FOR ROW LEVEL SECURITY (RLS)
+-- 8. HELPER FUNCTIONS FOR ROW LEVEL SECURITY (RLS)
 CREATE OR REPLACE FUNCTION public.current_user_role()
 RETURNS user_role AS $$
     SELECT role FROM public.profiles WHERE id = auth.uid();
@@ -225,7 +267,7 @@ RETURNS BOOLEAN AS $$
     );
 $$ LANGUAGE sql STABLE SECURITY DEFINER;
 
--- 8. ENABLE ROW LEVEL SECURITY
+-- 9. ENABLE ROW LEVEL SECURITY
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.complaints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.complaint_assignments ENABLE ROW LEVEL SECURITY;
@@ -235,7 +277,7 @@ ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_logs ENABLE ROW LEVEL SECURITY;
 
--- 9. RLS POLICIES
+-- 10. RLS POLICIES
 
 -- === PROFILES POLICIES ===
 DROP POLICY IF EXISTS "Profiles are readable by authenticated users" ON public.profiles;
@@ -251,9 +293,6 @@ CREATE POLICY "Users can update their own profile"
     USING (id = auth.uid() OR public.is_admin());
 
 -- === COMPLAINTS POLICIES ===
--- 1. Student can view their own complaints
--- 2. Staff can view assigned complaints (or unassigned in the maintenance pool)
--- 3. Admin can view all complaints
 DROP POLICY IF EXISTS "Role-based complaint read policy" ON public.complaints;
 CREATE POLICY "Role-based complaint read policy"
     ON public.complaints FOR SELECT
@@ -264,24 +303,22 @@ CREATE POLICY "Role-based complaint read policy"
         OR public.is_staff_or_admin()
     );
 
--- Students can insert complaints
 DROP POLICY IF EXISTS "Students can create complaints" ON public.complaints;
 CREATE POLICY "Students can create complaints"
     ON public.complaints FOR INSERT
     TO authenticated
     WITH CHECK (student_id = auth.uid() OR public.is_admin());
 
--- Staff & Admin can update complaints
 DROP POLICY IF EXISTS "Staff and Admin can update complaints" ON public.complaints;
 CREATE POLICY "Staff and Admin can update complaints"
     ON public.complaints FOR UPDATE
     TO authenticated
     USING (
         assigned_to = auth.uid()
+        OR student_id = auth.uid()
         OR public.is_staff_or_admin()
     );
 
--- Only Admin can delete complaints
 DROP POLICY IF EXISTS "Only admin can delete complaints" ON public.complaints;
 CREATE POLICY "Only admin can delete complaints"
     ON public.complaints FOR DELETE
@@ -302,7 +339,6 @@ CREATE POLICY "Only admin can assign complaints"
     USING (public.is_admin());
 
 -- === COMPLAINT UPDATES POLICIES ===
--- Students see public remarks for their complaint; Staff and Admins see all
 DROP POLICY IF EXISTS "Complaint updates read policy" ON public.complaint_updates;
 CREATE POLICY "Complaint updates read policy"
     ON public.complaint_updates FOR SELECT
@@ -329,11 +365,30 @@ CREATE POLICY "Staff and Admin can insert updates"
 
 -- === NOTIFICATIONS POLICIES ===
 DROP POLICY IF EXISTS "Users can view and manage their own notifications" ON public.notifications;
-CREATE POLICY "Users can view and manage their own notifications"
-    ON public.notifications FOR ALL
+DROP POLICY IF EXISTS "Users can view their own notifications" ON public.notifications;
+CREATE POLICY "Users can view their own notifications"
+    ON public.notifications FOR SELECT
+    TO authenticated
+    USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Authenticated users can insert notifications" ON public.notifications;
+CREATE POLICY "Authenticated users can insert notifications"
+    ON public.notifications FOR INSERT
+    TO authenticated
+    WITH CHECK (auth.uid() IS NOT NULL);
+
+DROP POLICY IF EXISTS "Users can update their own notifications" ON public.notifications;
+CREATE POLICY "Users can update their own notifications"
+    ON public.notifications FOR UPDATE
     TO authenticated
     USING (user_id = auth.uid())
     WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Users can delete their own notifications" ON public.notifications;
+CREATE POLICY "Users can delete their own notifications"
+    ON public.notifications FOR DELETE
+    TO authenticated
+    USING (user_id = auth.uid());
 
 -- === API KEYS & WEBHOOKS POLICIES (Admin Only) ===
 DROP POLICY IF EXISTS "Admin full control on api_keys" ON public.api_keys;
@@ -354,7 +409,7 @@ CREATE POLICY "Admin full control on webhook_logs"
     TO authenticated
     USING (public.is_admin());
 
--- 10. STORAGE BUCKET CONFIGURATION (Complaint Images)
+-- 11. STORAGE BUCKET CONFIGURATION (Complaint Images)
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('complaint-images', 'complaint-images', true)
 ON CONFLICT (id) DO UPDATE SET public = true;
@@ -370,4 +425,3 @@ CREATE POLICY "Authenticated users can upload complaint images"
     ON storage.objects FOR INSERT
     TO authenticated
     WITH CHECK (bucket_id = 'complaint-images');
-

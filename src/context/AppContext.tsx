@@ -19,6 +19,12 @@ import {
   updateComplaintStatusInDb,
   assignStaffInDb,
   fetchComplaintsFromDb,
+  updatePriorityInDb,
+  updateCategoryInDb,
+  saveAiAnalysisInDb,
+  fetchNotificationsFromDb,
+  markNotificationReadInDb,
+  fetchProfilesFromDb,
 } from "@/lib/supabase/complaints";
 
 interface AppContextType {
@@ -242,6 +248,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }));
             setComplaints(mapped);
           }
+
+          // Load real profiles & notifications from Supabase
+          const dbProfiles = await fetchProfilesFromDb().catch(() => null);
+          if (dbProfiles && dbProfiles.length > 0) {
+            setUsers(
+              dbProfiles.map((p: any) => ({
+                id: p.id,
+                name: p.full_name,
+                email: p.email,
+                role: p.role,
+                department: p.department || "General",
+                phone: p.phone,
+                studentId: p.student_id,
+                employeeId: p.employee_id,
+                isActive: p.is_active !== false,
+                createdAt: p.created_at,
+              }))
+            );
+          }
+
+          const dbNotifs = await fetchNotificationsFromDb().catch(() => null);
+          if (dbNotifs && dbNotifs.length > 0) {
+            setNotifications(
+              dbNotifs.map((n: any) => ({
+                id: n.id,
+                userId: n.user_id,
+                targetRole: role,
+                complaintId: n.complaint_id,
+                ticketNumber: n.complaint?.ticket_number || "",
+                title: n.title,
+                message: n.message,
+                isRead: n.is_read,
+                createdAt: n.created_at,
+              }))
+            );
+          }
         }
       } catch {
         // Silently ignore if Supabase offline/unconfigured
@@ -451,7 +493,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (isSupabaseAuthenticated) {
-        updateComplaintStatusInDb(id, newStatus, remarks).catch(() => {});
+        updateComplaintStatusInDb(id, newStatus, remarks, isInternal).catch(() => {});
       }
     }
   };
@@ -537,6 +579,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveComplaints(updated);
     if (targetComplaint) {
       syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
+      if (isSupabaseAuthenticated) {
+        updatePriorityInDb(id, newPriority).catch(() => {});
+      }
     }
   };
 
@@ -554,6 +599,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveComplaints(updated);
     if (targetComplaint) {
       syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
+      if (isSupabaseAuthenticated) {
+        updateCategoryInDb(id, newCategory).catch(() => {});
+      }
     }
   };
 
@@ -571,6 +619,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveComplaints(updated);
     if (targetComplaint) {
       syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
+      if (isSupabaseAuthenticated) {
+        saveAiAnalysisInDb(id, analysis).catch(() => {});
+      }
     }
   };
 
@@ -589,6 +640,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       n.id === id ? { ...n, isRead: true } : n
     );
     saveNotifications(updated);
+    if (isSupabaseAuthenticated) {
+      markNotificationReadInDb(id).catch(() => {});
+    }
   };
 
   const markAllNotificationsRead = () => {
