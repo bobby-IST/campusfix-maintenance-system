@@ -2,18 +2,24 @@
 
 import React, { useState } from "react";
 import { Sparkles, Check, AlertCircle, Cpu, Loader2, Info } from "lucide-react";
-import { ComplaintCategory, ComplaintPriority } from "@/types";
+import { ComplaintCategory, ComplaintPriority, ComplaintAiAnalysis } from "@/types";
 
 interface AiAssistantProps {
   description: string;
   location?: string;
-  onApply: (category: ComplaintCategory, priority: ComplaintPriority) => void;
+  onApply: (
+    category: ComplaintCategory,
+    priority: ComplaintPriority,
+    aiAnalysis?: ComplaintAiAnalysis
+  ) => void;
+  onAnalysisReady?: (aiAnalysis: ComplaintAiAnalysis) => void;
 }
 
 export function AiAssistantModal({
   description,
   location,
   onApply,
+  onAnalysisReady,
 }: AiAssistantProps) {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -79,23 +85,37 @@ export function AiAssistantModal({
       const normPriority =
         prioMap[data.priority?.toLowerCase()?.trim()] || "medium";
 
+      const structuredObj: ComplaintAiAnalysis = {
+        suggestedCategory: normCategory,
+        suggestedPriority: normPriority,
+        confidence: data.confidence || 0.95,
+        summary: data.summary || description.slice(0, 80),
+        urgencyReason:
+          data.urgency_rationale || "Automated severity triage by Google Gemini.",
+        recommendedActions: data.recommended_actions || [
+          data.suggested_action || "Inspect affected equipment.",
+        ],
+      };
+
       setAnalysis({
         category: normCategory,
         priority: normPriority,
         rawCategory: data.category || "Other",
         rawPriority: data.priority || "Medium",
-        summary: data.summary || description.slice(0, 80),
+        summary: structuredObj.summary,
         suggested_action:
           data.suggested_action ||
           data.recommended_actions?.[0] ||
           "Inspect affected equipment.",
-        recommended_actions: data.recommended_actions || [
-          data.suggested_action || "Inspect area",
-        ],
-        urgency_rationale: data.urgency_rationale,
-        confidence: data.confidence || 0.95,
+        recommended_actions: structuredObj.recommendedActions,
+        urgency_rationale: structuredObj.urgencyReason,
+        confidence: structuredObj.confidence,
         source: data.source,
       });
+
+      if (onAnalysisReady) {
+        onAnalysisReady(structuredObj);
+      }
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to analyze with Gemini API");
     } finally {
@@ -219,7 +239,18 @@ export function AiAssistantModal({
             </span>
             <button
               type="button"
-              onClick={() => onApply(analysis.category, analysis.priority)}
+              onClick={() =>
+                onApply(analysis.category, analysis.priority, {
+                  suggestedCategory: analysis.category,
+                  suggestedPriority: analysis.priority,
+                  confidence: analysis.confidence || 0.95,
+                  summary: analysis.summary,
+                  urgencyReason:
+                    analysis.urgency_rationale ||
+                    "Automated severity triage by Google Gemini.",
+                  recommendedActions: analysis.recommended_actions,
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs transition-colors shadow-sm"
             >
               <Check className="w-3.5 h-3.5" />

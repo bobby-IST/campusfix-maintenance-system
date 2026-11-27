@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   ArrowRight,
   Sparkles,
+  CheckCircle2,
 } from "lucide-react";
 
 export default function LoginPage() {
@@ -24,6 +25,9 @@ export default function LoginPage() {
   const [email, setEmail] = useState("aarav.sharma@college.edu");
   const [password, setPassword] = useState("password123");
   const [loading, setLoading] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetSent, setResetSent] = useState(false);
 
   const handleRoleSelect = (role: UserRole) => {
     setSelectedRole(role);
@@ -183,9 +187,17 @@ export default function LoginPage() {
                 />
                 Remember me
               </label>
-              <a href="#" className="font-semibold text-blue-600 hover:underline">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetEmail(email);
+                  setResetSent(false);
+                  setShowResetModal(true);
+                }}
+                className="font-semibold text-blue-600 hover:underline"
+              >
                 Forgot password?
-              </a>
+              </button>
             </div>
 
             <button
@@ -217,6 +229,82 @@ export default function LoginPage() {
           </p>
         </div>
       </div>
+
+      {/* Password Reset Modal */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="text-sm font-bold text-slate-900">
+                Reset Campus Password
+              </h3>
+              <button
+                onClick={() => setShowResetModal(false)}
+                className="text-slate-400 hover:text-slate-700 text-xs font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            {resetSent ? (
+              <div className="text-center py-4 space-y-2 text-xs">
+                <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                <p className="font-bold text-slate-900">Reset Email Dispatched</p>
+                <p className="text-slate-500">
+                  If an account exists for <strong>{resetEmail}</strong>, instructions have been sent via Supabase Auth.
+                </p>
+                <button
+                  onClick={() => setShowResetModal(false)}
+                  className="mt-2 px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold"
+                >
+                  Close
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    const supabase = createClient();
+                    await supabase.auth.resetPasswordForEmail(resetEmail);
+                  } catch {
+                    // graceful fallback
+                  }
+                  setResetSent(true);
+                }}
+                className="space-y-3 text-xs"
+              >
+                <p className="text-slate-600">
+                  Enter your college email address to receive a password reset link.
+                </p>
+                <input
+                  type="email"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="student@college.edu"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowResetModal(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold"
+                  >
+                    Send Reset Link
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

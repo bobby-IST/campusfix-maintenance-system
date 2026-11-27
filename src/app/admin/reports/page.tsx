@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   Layers,
   Sparkles,
+  Printer,
 } from "lucide-react";
 
 export default function ReportsAndAnalyticsPage() {
@@ -26,11 +27,28 @@ export default function ReportsAndAnalyticsPage() {
 
   const [dateRange, setDateRange] = useState("all");
   const [selectedBuilding, setSelectedBuilding] = useState("all");
+  const [selectedStatus, setSelectedStatus] = useState("all");
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+
+  // Reference anchor timestamp based on most recent complaint so demo data filters accurately
+  const latestTimestamp = complaints.reduce((max, c) => {
+    const t = new Date(c.createdAt).getTime();
+    return t > max ? t : max;
+  }, 0);
 
   const filteredComplaints = complaints.filter((c) => {
     if (selectedBuilding !== "all" && c.building !== selectedBuilding) {
       return false;
+    }
+    if (selectedStatus !== "all" && c.status !== selectedStatus) {
+      return false;
+    }
+    if (dateRange !== "all" && latestTimestamp > 0) {
+      const created = new Date(c.createdAt).getTime();
+      const diffDays = (latestTimestamp - created) / (1000 * 60 * 60 * 24);
+      if (dateRange === "last_2_days" && diffDays > 2) return false;
+      if (dateRange === "last_7_days" && diffDays > 7) return false;
+      if (dateRange === "last_30_days" && diffDays > 30) return false;
     }
     return true;
   });
@@ -136,13 +154,22 @@ export default function ReportsAndAnalyticsPage() {
             </p>
           </div>
 
-          <button
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV Audit Report</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs rounded-xl shadow-sm transition-all"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Print Report</span>
+            </button>
+            <button
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export CSV Audit Report</span>
+            </button>
+          </div>
         </div>
 
         {downloadSuccess && (
@@ -167,9 +194,25 @@ export default function ReportsAndAnalyticsPage() {
               className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             >
               <option value="all">All Academic Year</option>
-              <option value="current_semester">Current Semester</option>
               <option value="last_30_days">Past 30 Days</option>
               <option value="last_7_days">Past 7 Days</option>
+              <option value="last_2_days">Last 48 Hours</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-slate-500">Status:</span>
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            >
+              <option value="all">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="assigned">Assigned</option>
+              <option value="in_progress">In Progress</option>
+              <option value="resolved">Resolved</option>
+              <option value="closed">Closed</option>
             </select>
           </div>
 

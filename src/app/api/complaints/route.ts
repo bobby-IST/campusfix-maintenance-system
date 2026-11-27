@@ -3,6 +3,7 @@ import { authenticateApiRequest, apiErrorResponse } from "@/lib/api-auth";
 import { getApiComplaints, updateApiComplaints } from "@/lib/api-store";
 import { Complaint, ComplaintCategory, ComplaintPriority, ComplaintStatus } from "@/types";
 import { dispatchWebhookEvent } from "@/lib/webhooks";
+import { CreateComplaintSchema } from "@/lib/validations";
 
 /**
  * GET /api/complaints
@@ -80,32 +81,21 @@ export async function POST(req: NextRequest) {
     return apiErrorResponse(auth.error || "Unauthorized", auth.statusCode || 401);
   }
 
-  const body = await req.json().catch(() => null);
-  if (!body) {
+  const rawBody = await req.json().catch(() => null);
+  if (!rawBody) {
     return apiErrorResponse("Invalid JSON payload", 400);
   }
 
-  // Required validations
-  if (!body.title || typeof body.title !== "string" || body.title.trim().length < 5) {
+  const parsed = CreateComplaintSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return apiErrorResponse(
-      "Field 'title' is required and must have at least 5 characters.",
-      400
+      parsed.error.issues[0]?.message || "Validation error.",
+      400,
+      parsed.error.flatten().fieldErrors
     );
   }
 
-  if (!body.description || typeof body.description !== "string" || body.description.trim().length < 10) {
-    return apiErrorResponse(
-      "Field 'description' is required and must have at least 10 characters.",
-      400
-    );
-  }
-
-  if (!body.building || !body.roomNumber) {
-    return apiErrorResponse(
-      "Fields 'building' and 'roomNumber' are required location details.",
-      400
-    );
-  }
+  const body = parsed.data;
 
   const validCategories: ComplaintCategory[] = [
     "electrical",
@@ -119,16 +109,14 @@ export async function POST(req: NextRequest) {
 
   const validPriorities: ComplaintPriority[] = ["low", "medium", "high", "critical"];
 
-  const category: ComplaintCategory = validCategories.includes(
-    body.category?.toLowerCase()
-  )
-    ? body.category.toLowerCase()
+  const catLower = body.category?.toLowerCase() as ComplaintCategory;
+  const category: ComplaintCategory = validCategories.includes(catLower)
+    ? catLower
     : "other";
 
-  const priority: ComplaintPriority = validPriorities.includes(
-    body.priority?.toLowerCase()
-  )
-    ? body.priority.toLowerCase()
+  const prioLower = body.priority?.toLowerCase() as ComplaintPriority;
+  const priority: ComplaintPriority = validPriorities.includes(prioLower)
+    ? prioLower
     : "medium";
 
   const currentList = getApiComplaints();

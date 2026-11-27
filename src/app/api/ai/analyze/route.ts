@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateApiRequest, apiErrorResponse } from "@/lib/api-auth";
 import { analyzeComplaintWithGemini } from "@/lib/gemini";
+import { AiAnalyzeSchema } from "@/lib/validations";
 
 /**
  * POST /api/ai/analyze
@@ -12,14 +13,18 @@ export async function POST(req: NextRequest) {
     return apiErrorResponse(auth.error || "Unauthorized", auth.statusCode || 401);
   }
 
-  const body = await req.json().catch(() => null);
+  const rawBody = await req.json().catch(() => null);
+  const parsed = AiAnalyzeSchema.safeParse(rawBody);
 
-  if (!body || typeof body.description !== "string" || body.description.trim().length < 3) {
+  if (!parsed.success) {
     return apiErrorResponse(
-      "Field 'description' is required and must have at least 3 characters.",
+      parsed.error.issues[0]?.message ||
+        "Field 'description' is required and must have at least 3 characters.",
       400
     );
   }
+
+  const body = parsed.data;
 
   try {
     const analysis = await analyzeComplaintWithGemini(

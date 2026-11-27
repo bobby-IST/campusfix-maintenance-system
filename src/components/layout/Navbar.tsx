@@ -1,16 +1,19 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
+import { createClient } from "@/lib/supabase/client";
+import { formatDate } from "@/lib/utils";
 import {
   Menu,
   Bell,
-  Search,
-  User,
   Shield,
   GraduationCap,
   Wrench,
   ChevronDown,
+  CheckCheck,
+  LogOut,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -19,13 +22,40 @@ interface NavbarProps {
 }
 
 export function Navbar({ onToggleSidebar }: NavbarProps) {
-  const { currentUser, currentRole, switchRole } = useApp();
+  const router = useRouter();
+  const {
+    currentUser,
+    currentRole,
+    isSupabaseAuthenticated,
+    switchRole,
+    notifications,
+    unreadNotificationsCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+  } = useApp();
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
+  const handleRoleSwitch = (role: "student" | "staff" | "admin") => {
+    switchRole(role);
+    setShowRoleDropdown(false);
+    router.push(`/${role}`);
+  };
+
+  const handleSignOut = async () => {
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    } catch {
+      // ignore if offline
+    }
+    setShowRoleDropdown(false);
+    router.push("/login");
+  };
+
   return (
     <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between">
-      {/* Left side: Mobile menu toggle + breadcrumb / search */}
+      {/* Left side: Mobile menu toggle + breadcrumb */}
       <div className="flex items-center gap-4">
         <button
           onClick={onToggleSidebar}
@@ -40,6 +70,11 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
           <span className="ml-1 capitalize text-blue-700 font-semibold">
             {currentRole} Center
           </span>
+          {isSupabaseAuthenticated && (
+            <span className="ml-2 text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-semibold">
+              Live Auth
+            </span>
+          )}
         </div>
       </div>
 
@@ -55,48 +90,79 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
           </Link>
         )}
 
-        {/* Notification Bell */}
+        {/* Live Notification Bell */}
         <div className="relative">
           <button
-            onClick={() => setShowNotifications(!showNotifications)}
+            onClick={() => {
+              setShowNotifications(!showNotifications);
+              setShowRoleDropdown(false);
+            }}
             className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg relative transition-colors"
             title="Notifications"
           >
             <Bell className="w-5 h-5" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full ring-2 ring-white"></span>
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white">
+                {unreadNotificationsCount}
+              </span>
+            )}
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 text-xs">
+            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 text-xs">
               <div className="px-4 py-2 border-b border-slate-100 font-semibold text-slate-900 flex justify-between items-center">
-                <span>Recent System Alerts</span>
-                <span className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-normal">
-                  3 New
-                </span>
+                <div className="flex items-center gap-2">
+                  <span>Notifications</span>
+                  {unreadNotificationsCount > 0 && (
+                    <span className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-semibold">
+                      {unreadNotificationsCount} Unread
+                    </span>
+                  )}
+                </div>
+                {unreadNotificationsCount > 0 && (
+                  <button
+                    onClick={markAllNotificationsRead}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    <span>Mark all read</span>
+                  </button>
+                )}
               </div>
-              <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
-                <div className="p-3 hover:bg-slate-50 transition-colors">
-                  <p className="font-semibold text-slate-800">
-                    CMP-2026-101 in progress
-                  </p>
-                  <p className="text-slate-500 mt-0.5">
-                    Plumber Suresh Nair arrived at Block B 2nd floor corridor.
-                  </p>
-                  <span className="text-[10px] text-slate-400 mt-1 block">
-                    10 mins ago
-                  </span>
-                </div>
-                <div className="p-3 hover:bg-slate-50 transition-colors">
-                  <p className="font-semibold text-slate-800">
-                    CMP-2026-102 priority critical
-                  </p>
-                  <p className="text-slate-500 mt-0.5">
-                    AI detected electrical arc hazard in Room 304.
-                  </p>
-                  <span className="text-[10px] text-slate-400 mt-1 block">
-                    35 mins ago
-                  </span>
-                </div>
+
+              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                {notifications.length > 0 ? (
+                  notifications.map((n) => (
+                    <Link
+                      key={n.id}
+                      href={`/student/complaints/${n.complaintId}`}
+                      onClick={() => {
+                        markNotificationRead(n.id);
+                        setShowNotifications(false);
+                      }}
+                      className={`block p-3 hover:bg-slate-50 transition-colors ${
+                        !n.isRead ? "bg-blue-50/40" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="font-semibold text-slate-800">{n.title}</p>
+                        {!n.isRead && (
+                          <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-1" />
+                        )}
+                      </div>
+                      <p className="text-slate-600 mt-0.5 line-clamp-2">
+                        {n.message}
+                      </p>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        {formatDate(n.createdAt)}
+                      </span>
+                    </Link>
+                  ))
+                ) : (
+                  <div className="p-6 text-center text-slate-400">
+                    No notifications yet for {currentRole}.
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -105,7 +171,10 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
         {/* User Pill / Role Indicator */}
         <div className="relative">
           <button
-            onClick={() => setShowRoleDropdown(!showRoleDropdown)}
+            onClick={() => {
+              setShowRoleDropdown(!showRoleDropdown);
+              setShowNotifications(false);
+            }}
             className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50/50 hover:bg-slate-100/80 transition-all text-xs"
           >
             <div className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs">
@@ -123,10 +192,10 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
           </button>
 
           {showRoleDropdown && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+            <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
               <div className="px-3 py-2 border-b border-slate-100">
                 <p className="font-semibold text-slate-800">{currentUser.name}</p>
-                <p className="text-[11px] text-slate-500">{currentUser.email}</p>
+                <p className="text-[11px] text-slate-500 truncate">{currentUser.email}</p>
               </div>
 
               <div className="p-1">
@@ -134,50 +203,42 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
                   Switch Active Role
                 </p>
                 <button
-                  onClick={() => {
-                    switchRole("student");
-                    setShowRoleDropdown(false);
-                  }}
+                  onClick={() => handleRoleSwitch("student")}
                   className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left hover:bg-slate-100 ${
                     currentRole === "student" ? "text-blue-600 font-semibold" : "text-slate-700"
                   }`}
                 >
                   <GraduationCap className="w-4 h-4" />
-                  <span>Student (Aarav)</span>
+                  <span>Student Portal</span>
                 </button>
                 <button
-                  onClick={() => {
-                    switchRole("staff");
-                    setShowRoleDropdown(false);
-                  }}
+                  onClick={() => handleRoleSwitch("staff")}
                   className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left hover:bg-slate-100 ${
                     currentRole === "staff" ? "text-amber-600 font-semibold" : "text-slate-700"
                   }`}
                 >
                   <Wrench className="w-4 h-4" />
-                  <span>Staff (Suresh - Plumbing)</span>
+                  <span>Maintenance Staff Portal</span>
                 </button>
                 <button
-                  onClick={() => {
-                    switchRole("admin");
-                    setShowRoleDropdown(false);
-                  }}
+                  onClick={() => handleRoleSwitch("admin")}
                   className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left hover:bg-slate-100 ${
                     currentRole === "admin" ? "text-indigo-600 font-semibold" : "text-slate-700"
                   }`}
                 >
                   <Shield className="w-4 h-4" />
-                  <span>Admin (Dr. Ananya Sen)</span>
+                  <span>Administrator Console</span>
                 </button>
               </div>
 
               <div className="border-t border-slate-100 p-1">
-                <Link
-                  href="/login"
+                <button
+                  onClick={handleSignOut}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-rose-600 hover:bg-rose-50"
                 >
+                  <LogOut className="w-3.5 h-3.5" />
                   <span>Sign Out</span>
-                </Link>
+                </button>
               </div>
             </div>
           )}
@@ -186,4 +247,3 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
     </header>
   );
 }
-

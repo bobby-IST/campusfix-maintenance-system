@@ -7,29 +7,39 @@ import { useApp } from "@/context/AppContext";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { StatusBadge, PriorityBadge, CategoryBadge } from "@/components/ui/Badge";
 import { ComplaintTimeline } from "@/components/complaints/ComplaintTimeline";
-import { ComplaintStatus } from "@/types";
+import {
+  ComplaintCategory,
+  ComplaintPriority,
+  ComplaintStatus,
+  ComplaintAiAnalysis,
+} from "@/types";
 import { formatDate } from "@/lib/utils";
 import {
   ArrowLeft,
-  MapPin,
-  Clock,
-  UserCheck,
-  Building2,
   Sparkles,
   Wrench,
-  Shield,
   Phone,
   Mail,
   CheckCircle2,
   AlertTriangle,
   ImageIcon,
   Send,
+  Loader2,
+  Cpu,
 } from "lucide-react";
 
 export default function ComplaintDetailsPage() {
   const params = useParams();
   const router = useRouter();
-  const { complaints, currentRole, updateComplaintStatus, updatePriority, currentUser } = useApp();
+  const {
+    complaints,
+    currentRole,
+    updateComplaintStatus,
+    updatePriority,
+    updateCategory,
+    setComplaintAiAnalysis,
+    currentUser,
+  } = useApp();
 
   const complaintId = params.id as string;
   const complaint = complaints.find(
@@ -41,8 +51,16 @@ export default function ComplaintDetailsPage() {
     complaint?.status || "in_progress"
   );
   const [remarks, setRemarks] = useState("");
+  const [isInternal, setIsInternal] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [updateSuccess, setUpdateSuccess] = useState(false);
+
+  // Student close ticket state
+  const [closeFeedback, setCloseFeedback] = useState("");
+
+  // On-demand Gemini AI analysis state
+  const [runningAi, setRunningAi] = useState(false);
+  const [aiAcceptedBanner, setAiAcceptedBanner] = useState("");
 
   if (!complaint) {
     return (
@@ -54,7 +72,7 @@ export default function ComplaintDetailsPage() {
             The requested ticket does not exist or may have been removed.
           </p>
           <Link
-            href="/student"
+            href={`/${currentRole}`}
             className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white font-semibold text-xs rounded-xl shadow-sm"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -65,6 +83,11 @@ export default function ComplaintDetailsPage() {
     );
   }
 
+  const visibleUpdates =
+    currentRole === "student"
+      ? complaint.updates.filter((u) => !u.isInternal)
+      : complaint.updates;
+
   const handleStatusUpdate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!remarks.trim()) {
@@ -74,12 +97,87 @@ export default function ComplaintDetailsPage() {
 
     setIsUpdating(true);
     setTimeout(() => {
-      updateComplaintStatus(complaint.id, newStatus, remarks);
+      updateComplaintStatus(complaint.id, newStatus, remarks, isInternal);
       setIsUpdating(false);
       setUpdateSuccess(true);
       setRemarks("");
+      setIsInternal(false);
       setTimeout(() => setUpdateSuccess(false), 3000);
-    }, 400);
+    }, 300);
+  };
+
+  const handleStudentCloseTicket = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateComplaintStatus(
+      complaint.id,
+      "closed",
+      closeFeedback.trim() || "Student confirmed repair completion and closed ticket."
+    );
+    setCloseFeedback("");
+    setUpdateSuccess(true);
+    setTimeout(() => setUpdateSuccess(false), 3000);
+  };
+
+  const handleRunOnDemandAi = async () => {
+    setRunningAi(true);
+    try {
+      const res = await fetch("/api/ai/analyze-complaint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: `${complaint.title}. ${complaint.description}`,
+          location: `${complaint.building}, ${complaint.block}, ${complaint.roomNumber}`,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const catMap: Record<string, ComplaintCategory> = {
+          electrical: "electrical",
+          plumbing: "plumbing",
+          furniture: "furniture",
+          cleaning: "cleaning",
+          internet: "internet",
+          "classroom equipment": "classroom_equipment",
+          classroom_equipment: "classroom_equipment",
+          other: "other",
+        };
+        const prioMap: Record<string, ComplaintPriority> = {
+          low: "low",
+          medium: "medium",
+          high: "high",
+          critical: "critical",
+        };
+        const structured: ComplaintAiAnalysis = {
+          suggestedCategory:
+            catMap[data.category?.toLowerCase()?.trim()] || complaint.category,
+          suggestedPriority:
+            prioMap[data.priority?.toLowerCase()?.trim()] || complaint.priority,
+          confidence: data.confidence || 0.95,
+          summary: data.summary || complaint.title,
+          urgencyReason:
+            data.urgency_rationale || "Analyzed by Google Gemini Triage.",
+          recommendedActions: data.recommended_actions || [
+            data.suggested_action || "Inspect reported area.",
+          ],
+        };
+        setComplaintAiAnalysis(complaint.id, structured);
+      }
+    } finally {
+      setRunningAi(false);
+    }
+  };
+
+  const handleAcceptAiSuggestions = () => {
+    if (!complaint.aiAnalysis) return;
+    updatePriority(complaint.id, complaint.aiAnalysis.suggestedPriority);
+    updateCategory(complaint.id, complaint.aiAnalysis.suggestedCategory);
+    setAiAcceptedBanner(
+      `Applied AI suggestion: ${complaint.aiAnalysis.suggestedCategory.replace(
+        "_",
+        " "
+      )} (${complaint.aiAnalysis.suggestedPriority.toUpperCase()} Priority)`
+    );
+    setTimeout(() => setAiAcceptedBanner(""), 4000);
   };
 
   return (
@@ -156,6 +254,12 @@ export default function ComplaintDetailsPage() {
               <p className="text-[11px] text-slate-500">
                 {complaint.assignedTo?.department || "Campus Maintenance Pool"}
               </p>
+              {complaint.assignedTo?.phone && (
+                <p className="text-[10px] text-blue-600 mt-1 flex items-center gap-1">
+                  <Phone className="w-3 h-3" />
+                  <span>{complaint.assignedTo.phone}</span>
+                </p>
+              )}
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl">
@@ -172,10 +276,10 @@ export default function ComplaintDetailsPage() {
           </div>
         </div>
 
-        {/* Gemini AI Triage Card */}
-        {complaint.aiAnalysis && (
+        {/* Gemini AI Triage Card OR On-Demand Analyzer for Staff/Admin */}
+        {complaint.aiAnalysis ? (
           <div className="bg-gradient-to-br from-indigo-50/80 via-blue-50/50 to-white rounded-2xl p-5 border border-indigo-200/90 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
                   <Sparkles className="w-4 h-4" />
@@ -184,11 +288,14 @@ export default function ComplaintDetailsPage() {
                   <h3 className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
                     <span>Google Gemini AI Triage Analysis</span>
                     <span className="text-[10px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded font-semibold">
-                      Verified
+                      {(complaint.aiAnalysis.confidence * 100).toFixed(0)}% Confidence
                     </span>
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Confidence: {(complaint.aiAnalysis.confidence * 100).toFixed(0)}%
+                    Suggested Category:{" "}
+                    <strong className="capitalize text-indigo-800">
+                      {complaint.aiAnalysis.suggestedCategory.replace("_", " ")}
+                    </strong>
                   </p>
                 </div>
               </div>
@@ -200,6 +307,13 @@ export default function ComplaintDetailsPage() {
                 </span>
               </div>
             </div>
+
+            {aiAcceptedBanner && (
+              <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>{aiAcceptedBanner}</span>
+              </div>
+            )}
 
             <div className="bg-white p-3.5 rounded-xl border border-indigo-100 space-y-2 text-xs">
               <p className="text-slate-700">
@@ -224,24 +338,57 @@ export default function ComplaintDetailsPage() {
               {(currentRole === "staff" || currentRole === "admin") && (
                 <div className="pt-2 border-t border-indigo-100 flex items-center justify-between flex-wrap gap-2">
                   <span className="text-[11px] text-indigo-900 font-medium">
-                    Review Status: AI suggestions are advisory and can be adopted or edited.
+                    Review Status: AI suggestions are advisory and can be adopted or overridden.
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      updatePriority(complaint.id, complaint.aiAnalysis!.suggestedPriority);
-                      alert(`Priority updated to AI suggestion: ${complaint.aiAnalysis!.suggestedPriority.toUpperCase()}`);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors"
+                    onClick={handleAcceptAiSuggestions}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Accept AI Assessment</span>
+                    <span>
+                      Accept AI Category &amp; Priority (
+                      {complaint.aiAnalysis.suggestedPriority.toUpperCase()})
+                    </span>
                   </button>
                 </div>
               )}
             </div>
           </div>
-        )}
+        ) : (currentRole === "staff" || currentRole === "admin") ? (
+          <div className="bg-indigo-50/70 rounded-2xl p-4 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <Cpu className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-xs font-bold text-indigo-950">
+                  AI Triage Not Yet Run on This Ticket
+                </h3>
+                <p className="text-[11px] text-slate-600">
+                  Analyze the student description using Google Gemini to get suggested category, priority, and repair instructions.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleRunOnDemandAi}
+              disabled={runningAi}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm shrink-0"
+            >
+              {runningAi ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Analyzing...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Run Gemini AI Analysis</span>
+                </>
+              )}
+            </button>
+          </div>
+        ) : null}
 
         {/* Complaint Evidence Photos */}
         {complaint.imageUrls && complaint.imageUrls.length > 0 && (
@@ -279,102 +426,147 @@ export default function ComplaintDetailsPage() {
               </p>
             </div>
             <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg font-medium">
-              {complaint.updates.length} Updates Recorded
+              {visibleUpdates.length} Updates Recorded
             </span>
           </div>
 
-          <ComplaintTimeline updates={complaint.updates} />
+          <ComplaintTimeline updates={visibleUpdates} />
         </div>
 
-        {/* Interactive Update Box (Available for Staff & Admin) */}
-        <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold">
-                <Wrench className="w-4 h-4" />
-              </div>
+        {/* Student Confirm Resolution & Close Box */}
+        {currentRole === "student" && complaint.status === "resolved" && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 shadow-sm space-y-3">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
               <div>
-                <h3 className="text-sm font-bold">
-                  Technician & Administrator Action Panel
+                <h3 className="text-sm font-bold text-emerald-950">
+                  Repair Marked as Resolved — Confirm &amp; Close Ticket
                 </h3>
-                <p className="text-xs text-slate-400">
-                  Update task status, log diagnostic findings, or mark ticket as resolved
+                <p className="text-xs text-emerald-800">
+                  Verify the facility issue has been resolved satisfactorily and close this complaint.
                 </p>
               </div>
             </div>
-
-            <span className="text-[11px] bg-slate-800 text-slate-300 px-2.5 py-1 rounded border border-slate-700 capitalize">
-              Role: {currentRole}
-            </span>
-          </div>
-
-          {updateSuccess && (
-            <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Status successfully updated and recorded to the live audit log!</span>
-            </div>
-          )}
-
-          <form onSubmit={handleStatusUpdate} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Change Status To:
-                </label>
-                <select
-                  value={newStatus}
-                  onChange={(e) => setNewStatus(e.target.value as ComplaintStatus)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="pending">Pending Review</option>
-                  <option value="assigned">Assigned</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="resolved">Resolved</option>
-                  <option value="closed">Closed</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Updating As:
-                </label>
-                <input
-                  type="text"
-                  readOnly
-                  value={`${currentUser.name} (${currentUser.role})`}
-                  className="w-full px-3 py-2 bg-slate-800/60 border border-slate-700/80 rounded-xl text-xs text-slate-400"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Diagnostic Remark / Resolution Note *
-              </label>
-              <textarea
-                required
-                rows={2}
-                placeholder="e.g. Arrived on site with replacement capacitor. Tested circuit under 20A load, verified safe..."
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                className="w-full p-3 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            <form onSubmit={handleStudentCloseTicket} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                placeholder="Optional feedback (e.g. Verified fixed, thank you!)"
+                value={closeFeedback}
+                onChange={(e) => setCloseFeedback(e.target.value)}
+                className="flex-1 px-3.5 py-2 bg-white border border-emerald-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
-            </div>
-
-            <div className="flex justify-end pt-1">
               <button
                 type="submit"
-                disabled={isUpdating}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-md transition-all flex items-center gap-2"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm"
               >
-                <span>{isUpdating ? "Saving Update..." : "Post Progress Update"}</span>
-                <Send className="w-3.5 h-3.5" />
+                Confirm &amp; Close Ticket
               </button>
+            </form>
+          </div>
+        )}
+
+        {/* Interactive Update Box (Strictly for Staff & Admin) */}
+        {(currentRole === "staff" || currentRole === "admin") && (
+          <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold">
+                  <Wrench className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold">
+                    Technician &amp; Administrator Action Panel
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Update task status, log diagnostic findings, or mark ticket as resolved
+                  </p>
+                </div>
+              </div>
+
+              <span className="text-[11px] bg-slate-800 text-slate-300 px-2.5 py-1 rounded border border-slate-700 capitalize">
+                Role: {currentRole}
+              </span>
             </div>
-          </form>
-        </div>
+
+            {updateSuccess && (
+              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  Status updated, timeline logged, and student notification sent!
+                </span>
+              </div>
+            )}
+
+            <form onSubmit={handleStatusUpdate} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Change Status To:
+                  </label>
+                  <select
+                    value={newStatus}
+                    onChange={(e) => setNewStatus(e.target.value as ComplaintStatus)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="pending">Pending Review</option>
+                    <option value="assigned">Assigned</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="resolved">Resolved</option>
+                    <option value="closed">Closed</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Updating As:
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${currentUser.name} (${currentUser.role})`}
+                    className="w-full px-3 py-2 bg-slate-800/60 border border-slate-700/80 rounded-xl text-xs text-slate-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Diagnostic Remark / Resolution Note *
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  placeholder="e.g. Arrived on site with replacement capacitor. Tested circuit under 20A load, verified safe..."
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  className="w-full p-3 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isInternal}
+                    onChange={(e) => setIsInternal(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-800 text-blue-500"
+                  />
+                  <span>Internal staff-only note (hidden from student)</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={isUpdating}
+                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-md transition-all flex items-center gap-2"
+                >
+                  <span>{isUpdating ? "Saving Update..." : "Post Progress Update"}</span>
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );
 }
-

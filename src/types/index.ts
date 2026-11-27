@@ -28,6 +28,7 @@ export interface UserProfile {
   studentId?: string;
   employeeId?: string;
   avatar?: string;
+  isActive?: boolean;
   createdAt: string;
 }
 
@@ -42,6 +43,15 @@ export interface ComplaintUpdate {
   remarks: string;
   isInternal?: boolean;
   createdAt: string;
+}
+
+export interface ComplaintAiAnalysis {
+  suggestedCategory: ComplaintCategory;
+  suggestedPriority: ComplaintPriority;
+  confidence: number;
+  summary: string;
+  urgencyReason: string;
+  recommendedActions: string[];
 }
 
 export interface Complaint {
@@ -69,18 +79,23 @@ export interface Complaint {
     phone?: string;
     department?: string;
   };
-  aiAnalysis?: {
-    suggestedCategory: ComplaintCategory;
-    suggestedPriority: ComplaintPriority;
-    confidence: number;
-    summary: string;
-    urgencyReason: string;
-    recommendedActions: string[];
-  };
+  aiAnalysis?: ComplaintAiAnalysis;
   updates: ComplaintUpdate[];
   createdAt: string;
   updatedAt: string;
   resolvedAt?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string; // target userId or role ('all' | 'student' | 'staff' | 'admin' | user id)
+  targetRole?: UserRole;
+  complaintId: string;
+  ticketNumber: string;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
 }
 
 export interface DashboardStats {
@@ -91,4 +106,3 @@ export interface DashboardStats {
   criticalComplaints: number;
   avgResolutionHours: number;
 }
-

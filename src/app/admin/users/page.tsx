@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 
 export default function ManageUsersPage() {
-  const { users } = useApp();
+  const { users, addUser, toggleUserStatus } = useApp();
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -31,10 +31,9 @@ export default function ManageUsersPage() {
     phone: "",
     idNumber: "",
   });
-  const [localUsers, setLocalUsers] = useState<UserProfile[]>(users);
   const [successMsg, setSuccessMsg] = useState("");
 
-  const filteredUsers = localUsers.filter((u) => {
+  const filteredUsers = users.filter((u) => {
     const matchesSearch =
       u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -49,8 +48,7 @@ export default function ManageUsersPage() {
 
   const handleCreateUser = (e: React.FormEvent) => {
     e.preventDefault();
-    const created: UserProfile = {
-      id: `user-${Date.now()}`,
+    addUser({
       name: newUser.name,
       email: newUser.email,
       role: newUser.role,
@@ -58,12 +56,10 @@ export default function ManageUsersPage() {
       phone: newUser.phone,
       studentId: newUser.role === "student" ? newUser.idNumber : undefined,
       employeeId: newUser.role !== "student" ? newUser.idNumber : undefined,
-      createdAt: new Date().toISOString(),
-    };
+    });
 
-    setLocalUsers([created, ...localUsers]);
     setShowAddModal(false);
-    setSuccessMsg(`User ${newUser.name} created successfully!`);
+    setSuccessMsg(`User ${newUser.name} added to system directory!`);
     setTimeout(() => setSuccessMsg(""), 3000);
     setNewUser({
       name: "",
@@ -138,7 +134,7 @@ export default function ManageUsersPage() {
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              All Users ({localUsers.length})
+              All Users ({users.length})
             </button>
             <button
               onClick={() => setRoleFilter("student")}
@@ -217,10 +213,22 @@ export default function ManageUsersPage() {
                       {formatDate(u.createdAt).split(",")[0]}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <span className="inline-flex items-center gap-1 text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full text-[11px] font-semibold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        Active
-                      </span>
+                      <button
+                        onClick={() => toggleUserStatus(u.id)}
+                        title="Click to toggle user active status"
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
+                          u.isActive !== false
+                            ? "text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
+                            : "text-slate-600 bg-slate-100 hover:bg-slate-200"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            u.isActive !== false ? "bg-emerald-500" : "bg-slate-400"
+                          }`}
+                        />
+                        {u.isActive !== false ? "Active" : "Suspended"}
+                      </button>
                     </td>
                   </tr>
                 ))}

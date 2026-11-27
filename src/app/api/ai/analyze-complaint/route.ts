@@ -1,20 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeComplaintWithGemini } from "@/lib/gemini";
+import { AiAnalyzeSchema } from "@/lib/validations";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => null);
+    const rawBody = await req.json().catch(() => null);
+    const parsed = AiAnalyzeSchema.safeParse(rawBody);
 
-    if (!body || typeof body.description !== "string" || body.description.trim().length < 3) {
+    if (!parsed.success) {
       return NextResponse.json(
         {
-          error: "Invalid request payload. 'description' string with at least 3 characters is required.",
+          error:
+            parsed.error.issues[0]?.message ||
+            "Invalid request payload. 'description' string with at least 3 characters is required.",
         },
         { status: 400 }
       );
     }
 
-    const { description, location } = body;
+    const { description, location } = parsed.data;
 
     const analysis = await analyzeComplaintWithGemini(
       description.trim(),

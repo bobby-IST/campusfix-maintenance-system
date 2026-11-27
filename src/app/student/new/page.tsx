@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { AiAssistantModal } from "@/components/ai/AiAssistantModal";
-import { ComplaintCategory, ComplaintPriority } from "@/types";
+import { ComplaintCategory, ComplaintPriority, ComplaintAiAnalysis } from "@/types";
 import { uploadComplaintImage } from "@/lib/supabase/storage";
 import {
   Building2,
@@ -41,6 +41,7 @@ export default function SubmitComplaintPage() {
   const [imageUrl, setImageUrl] = useState("");
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const [aiAnalysis, setAiAnalysis] = useState<ComplaintAiAnalysis | undefined>(undefined);
   const [submittedTicket, setSubmittedTicket] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -54,9 +55,16 @@ export default function SubmitComplaintPage() {
     { id: "other", label: "Other", icon: HelpCircle, color: "text-slate-600 bg-slate-50" },
   ];
 
-  const handleAiApply = (newCat: ComplaintCategory, newPrio: ComplaintPriority) => {
+  const handleAiApply = (
+    newCat: ComplaintCategory,
+    newPrio: ComplaintPriority,
+    analysis?: ComplaintAiAnalysis
+  ) => {
     setCategory(newCat);
     setPriority(newPrio);
+    if (analysis) {
+      setAiAnalysis(analysis);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -78,10 +86,11 @@ export default function SubmitComplaintPage() {
         floor,
         roomNumber,
         imageUrls: imageUrl ? [imageUrl] : [],
+        aiAnalysis,
       });
       setIsSubmitting(false);
       setSubmittedTicket(ticketNumber);
-    }, 500);
+    }, 350);
   };
 
   return (
@@ -292,7 +301,9 @@ export default function SubmitComplaintPage() {
               {/* Gemini AI Assistant Component */}
               <AiAssistantModal
                 description={description}
+                location={`${building}, ${block}, ${floor} ${roomNumber}`}
                 onApply={handleAiApply}
+                onAnalysisReady={setAiAnalysis}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">

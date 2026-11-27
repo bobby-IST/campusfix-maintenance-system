@@ -19,6 +19,7 @@ import {
   Building2,
   LogOut,
   X,
+  KeyRound,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -46,6 +47,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
     { href: "/admin/complaints", label: "Manage Complaints", icon: FileText },
     { href: "/admin/users", label: "Manage Users", icon: Users },
     { href: "/admin/reports", label: "Reports & Analytics", icon: BarChart3 },
+    { href: "/admin/developers", label: "API & Webhooks", icon: KeyRound },
   ];
 
   const activeLinks =

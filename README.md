@@ -85,7 +85,8 @@ z:\gen-ai\
 │   │   │   ├── page.tsx                        # Admin KPI overview & charts
 │   │   │   ├── complaints/page.tsx             # Master dispatch table & assignment modal
 │   │   │   ├── users/page.tsx                  # User management directory
-│   │   │   └── reports/page.tsx                # Facility analytics & CSV audit export
+│   │   │   ├── reports/page.tsx                # Facility analytics & CSV audit export
+│   │   │   └── developers/page.tsx             # API Keys, Webhooks & Delivery Logs console
 │   │   ├── api/
 │   │   │   ├── ai/
 │   │   │   │   ├── analyze-complaint/route.ts  # Internal server Gemini AI triage
@@ -98,8 +99,11 @@ z:\gen-ai\
 │   │   │   │       └── assign/route.ts         # POST assign staff & fire webhook
 │   │   │   ├── analytics/route.ts              # GET campus metrics & SLAs
 │   │   │   ├── db-check/route.ts               # Database health & RLS inspection
+│   │   │   ├── internal/sync/route.ts          # Frontend-to-API & webhook synchronization
+│   │   │   ├── keys/                           # API Key generation & revocation endpoints
 │   │   │   └── webhooks/
-│   │   │       ├── subscribe/route.ts          # POST/GET webhook subscriptions
+│   │   │       ├── manage/route.ts             # Admin webhook management & test trigger
+│   │   │       ├── subscribe/route.ts          # POST/GET external webhook subscriptions
 │   │   │       └── test-receiver/route.ts      # HMAC verification test receiver
 │   │   ├── layout.tsx                          # Root layout with AppProvider
 │   │   ├── page.tsx                            # Public landing page with instant tracker
@@ -110,16 +114,18 @@ z:\gen-ai\
 │   │   ├── complaints/                         # ComplaintCard, ComplaintFilterBar, ComplaintTimeline
 │   │   └── ai/                                 # AiAssistantModal (Gemini Assistant)
 │   ├── context/
-│   │   └── AppContext.tsx                      # Unified client state provider & role switcher
+│   │   └── AppContext.tsx                      # Unified state, notifications & Supabase sync
 │   ├── lib/
 │   │   ├── supabase/                           # client.ts, server.ts, admin.ts, storage.ts, complaints.ts
 │   │   ├── gemini.ts                           # Google Gen AI client & fallback rule engine
 │   │   ├── api-auth.ts                         # Bearer token validator & SHA-256 hasher
 │   │   ├── api-store.ts                        # Shared global state for REST routes
+│   │   ├── validations.ts                      # Zod request & payload validation schemas
 │   │   ├── webhooks.ts                         # HMAC signer, dispatcher & SSRF validator
 │   │   └── utils.ts                            # Tailwind class merge & date formatters
-│   └── types/
-│       └── index.ts                            # TypeScript models & enums
+│   ├── types/
+│   │   └── index.ts                            # TypeScript models & enums
+│   └── middleware.ts                           # Supabase SSR session & RBAC route guard
 ├── supabase/
 │   ├── schema.sql                              # 8 tables, sequences, RLS policies & triggers
 │   └── seed.sql                                # Sample demo seed records

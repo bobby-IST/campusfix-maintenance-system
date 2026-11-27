@@ -67,9 +67,10 @@ export function validateWebhookUrl(urlString: string): {
 
     const host = parsed.hostname.toLowerCase();
 
-    // 2. SSRF check for cloud metadata service (always blocked)
+    // 2. SSRF check for cloud metadata & link-local (always blocked)
     if (
       host === "169.254.169.254" ||
+      host.startsWith("169.254.") ||
       host === "metadata.google.internal" ||
       host === "instance-data"
     ) {
@@ -82,11 +83,18 @@ export function validateWebhookUrl(urlString: string): {
     // 3. In production, prevent local network / loopback targets
     if (process.env.NODE_ENV === "production") {
       const isLoopback =
-        host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
+        host === "localhost" ||
+        host.startsWith("127.") ||
+        host === "0.0.0.0" ||
+        host === "::1" ||
+        host === "[::1]";
       const isPrivateIP =
         host.startsWith("10.") ||
         host.startsWith("192.168.") ||
-        /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host);
+        /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) ||
+        host.startsWith("fc") ||
+        host.startsWith("fd") ||
+        host.startsWith("fe80");
 
       if (isLoopback || isPrivateIP) {
         return {
@@ -150,6 +158,24 @@ export function getWebhookSubscriptions(): WebhookSubscription[] {
 
 export function getWebhookLogs(): WebhookLog[] {
   return inMemoryLogs;
+}
+
+export function deleteWebhookSubscription(id: string): boolean {
+  const index = inMemorySubscriptions.findIndex((s) => s.id === id);
+  if (index !== -1) {
+    inMemorySubscriptions.splice(index, 1);
+    return true;
+  }
+  return false;
+}
+
+export function toggleWebhookSubscription(id: string): WebhookSubscription | null {
+  const sub = inMemorySubscriptions.find((s) => s.id === id);
+  if (sub) {
+    sub.isActive = !sub.isActive;
+    return sub;
+  }
+  return null;
 }
 
 /**

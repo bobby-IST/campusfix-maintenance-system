@@ -3,14 +3,7 @@ import { authenticateApiRequest, apiErrorResponse } from "@/lib/api-auth";
 import { getApiComplaints, updateApiComplaints } from "@/lib/api-store";
 import { ComplaintStatus, ComplaintUpdate } from "@/types";
 import { dispatchWebhookEvent } from "@/lib/webhooks";
-
-const validStatuses: ComplaintStatus[] = [
-  "pending",
-  "assigned",
-  "in_progress",
-  "resolved",
-  "closed",
-];
+import { UpdateStatusSchema } from "@/lib/validations";
 
 /**
  * PATCH /api/complaints/[id]/status
@@ -26,22 +19,23 @@ export async function PATCH(
   }
 
   const { id } = params;
-  const body = await req.json().catch(() => null);
+  const rawBody = await req.json().catch(() => null);
+  const parsed = UpdateStatusSchema.safeParse(
+    rawBody && typeof rawBody.status === "string"
+      ? { ...rawBody, status: rawBody.status.toLowerCase().trim() }
+      : rawBody
+  );
 
-  if (!body || !body.status) {
+  if (!parsed.success) {
     return apiErrorResponse(
-      "Field 'status' is required. Allowed values: pending, assigned, in_progress, resolved, closed.",
+      parsed.error.issues[0]?.message ||
+        "Field 'status' is required. Allowed values: pending, assigned, in_progress, resolved, closed.",
       400
     );
   }
 
-  const targetStatus = body.status.toLowerCase().trim() as ComplaintStatus;
-  if (!validStatuses.includes(targetStatus)) {
-    return apiErrorResponse(
-      `Invalid status '${body.status}'. Must be one of: ${validStatuses.join(", ")}`,
-      400
-    );
-  }
+  const body = parsed.data;
+  const targetStatus = body.status as ComplaintStatus;
 
   const complaints = getApiComplaints();
   const index = complaints.findIndex(

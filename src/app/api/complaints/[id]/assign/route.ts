@@ -3,6 +3,7 @@ import { authenticateApiRequest, apiErrorResponse } from "@/lib/api-auth";
 import { getApiComplaints, updateApiComplaints } from "@/lib/api-store";
 import { ComplaintStatus, ComplaintUpdate } from "@/types";
 import { dispatchWebhookEvent } from "@/lib/webhooks";
+import { AssignStaffSchema } from "@/lib/validations";
 
 /**
  * POST /api/complaints/[id]/assign
@@ -18,14 +19,18 @@ export async function POST(
   }
 
   const { id } = params;
-  const body = await req.json().catch(() => null);
+  const rawBody = await req.json().catch(() => null);
+  const parsed = AssignStaffSchema.safeParse(rawBody);
 
-  if (!body || !body.staffId || !body.staffName) {
+  if (!parsed.success) {
     return apiErrorResponse(
-      "Fields 'staffId' and 'staffName' are required for technician assignment.",
+      parsed.error.issues[0]?.message ||
+        "Fields 'staffId' and 'staffName' are required for technician assignment.",
       400
     );
   }
+
+  const body = parsed.data;
 
   const complaints = getApiComplaints();
   const index = complaints.findIndex(
