@@ -181,14 +181,17 @@ CREATE INDEX IF NOT EXISTS idx_webhook_logs_webhook_id ON public.webhook_logs(we
 
 -- 6. AUTOMATIC TRIGGERS
 CREATE OR REPLACE FUNCTION public.set_complaint_ticket_number()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
 BEGIN
     IF NEW.ticket_number IS NULL OR NEW.ticket_number = '' THEN
         NEW.ticket_number := 'CMP-' || TO_CHAR(NOW(), 'YYYY') || '-' || LPAD(NEXTVAL('public.complaint_ticket_seq')::TEXT, 4, '0');
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trigger_set_complaint_ticket_number ON public.complaints;
 CREATE TRIGGER trigger_set_complaint_ticket_number
@@ -197,12 +200,15 @@ CREATE TRIGGER trigger_set_complaint_ticket_number
     EXECUTE FUNCTION public.set_complaint_ticket_number();
 
 CREATE OR REPLACE FUNCTION public.set_updated_at()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
 BEGIN
     NEW.updated_at := NOW();
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trigger_profiles_updated_at ON public.profiles;
 CREATE TRIGGER trigger_profiles_updated_at
@@ -218,17 +224,25 @@ CREATE TRIGGER trigger_complaints_updated_at
 
 -- 7. AUTOMATIC AUTH PROFILE CREATION TRIGGER
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 BEGIN
     INSERT INTO public.profiles (id, email, full_name, role, department, phone, student_id)
     VALUES (
         NEW.id,
-        NEW.email,
-        COALESCE(NEW.raw_user_meta_data->>'full_name', 'Campus User'),
-        COALESCE((NEW.raw_user_meta_data->>'role')::user_role, 'student'::user_role),
-        COALESCE(NEW.raw_user_meta_data->>'department', 'General'),
-        NEW.raw_user_meta_data->>'phone',
-        NEW.raw_user_meta_data->>'student_id'
+        COALESCE(NEW.email, ''),
+        COALESCE(NULLIF(NEW.raw_user_meta_data->>'full_name', ''), 'Campus User'),
+        CASE
+            WHEN LOWER(COALESCE(NEW.raw_user_meta_data->>'role', '')) IN ('student', 'staff', 'admin')
+            THEN LOWER(NEW.raw_user_meta_data->>'role')::public.user_role
+            ELSE 'student'::public.user_role
+        END,
+        COALESCE(NULLIF(NEW.raw_user_meta_data->>'department', ''), 'General'),
+        NULLIF(NEW.raw_user_meta_data->>'phone', ''),
+        NULLIF(NEW.raw_user_meta_data->>'student_id', '')
     )
     ON CONFLICT (id) DO UPDATE SET
         full_name = EXCLUDED.full_name,
@@ -237,7 +251,7 @@ BEGIN
         updated_at = NOW();
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
@@ -247,25 +261,40 @@ CREATE TRIGGER on_auth_user_created
 
 -- 8. HELPER FUNCTIONS FOR ROW LEVEL SECURITY (RLS)
 CREATE OR REPLACE FUNCTION public.current_user_role()
-RETURNS user_role AS $$
+RETURNS public.user_role
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
     SELECT role FROM public.profiles WHERE id = auth.uid();
-$$ LANGUAGE sql STABLE SECURITY DEFINER;
+$$;
 
 CREATE OR REPLACE FUNCTION public.is_admin()
-RETURNS BOOLEAN AS $$
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
     SELECT EXISTS (
         SELECT 1 FROM public.profiles
-        WHERE id = auth.uid() AND role = 'admin'::user_role
+        WHERE id = auth.uid() AND role = 'admin'::public.user_role
     );
-$$ LANGUAGE sql STABLE SECURITY DEFINER;
+$$;
 
 CREATE OR REPLACE FUNCTION public.is_staff_or_admin()
-RETURNS BOOLEAN AS $$
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
     SELECT EXISTS (
         SELECT 1 FROM public.profiles
-        WHERE id = auth.uid() AND role IN ('staff'::user_role, 'admin'::user_role)
+        WHERE id = auth.uid() AND role IN ('staff'::public.user_role, 'admin'::public.user_role)
     );
-$$ LANGUAGE sql STABLE SECURITY DEFINER;
+$$;
 
 -- 9. ENABLE ROW LEVEL SECURITY
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
@@ -300,7 +329,7 @@ CREATE POLICY "Role-based complaint read policy"
     USING (
         student_id = auth.uid()
         OR assigned_to = auth.uid()
-        OR public.is_staff_or_admin()
+        OR public.is_admin()
     );
 
 DROP POLICY IF EXISTS "Students can create complaints" ON public.complaints;
@@ -316,7 +345,7 @@ CREATE POLICY "Staff and Admin can update complaints"
     USING (
         assigned_to = auth.uid()
         OR student_id = auth.uid()
-        OR public.is_staff_or_admin()
+        OR public.is_admin()
     );
 
 DROP POLICY IF EXISTS "Only admin can delete complaints" ON public.complaints;
@@ -348,7 +377,11 @@ CREATE POLICY "Complaint updates read policy"
             SELECT 1 FROM public.complaints c
             WHERE c.id = complaint_updates.complaint_id AND c.student_id = auth.uid()
         ))
-        OR public.is_staff_or_admin()
+        OR EXISTS (
+            SELECT 1 FROM public.complaints c
+            WHERE c.id = complaint_updates.complaint_id AND c.assigned_to = auth.uid()
+        )
+        OR public.is_admin()
     );
 
 DROP POLICY IF EXISTS "Staff and Admin can insert updates" ON public.complaint_updates;
@@ -356,10 +389,11 @@ CREATE POLICY "Staff and Admin can insert updates"
     ON public.complaint_updates FOR INSERT
     TO authenticated
     WITH CHECK (
-        public.is_staff_or_admin()
+        public.is_admin()
         OR EXISTS (
             SELECT 1 FROM public.complaints c
-            WHERE c.id = complaint_updates.complaint_id AND c.student_id = auth.uid()
+            WHERE c.id = complaint_updates.complaint_id
+            AND (c.student_id = auth.uid() OR c.assigned_to = auth.uid())
         )
     );
 
@@ -425,3 +459,16 @@ CREATE POLICY "Authenticated users can upload complaint images"
     ON storage.objects FOR INSERT
     TO authenticated
     WITH CHECK (bucket_id = 'complaint-images');
+
+-- 12. ROLE GRANTS & POSTGREST SCHEMA RELOAD
+-- Ensure Supabase API roles have schema/table/sequence/routine grants (RLS still enforces row access for anon/authenticated)
+GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public TO postgres, anon, authenticated, service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO postgres, anon, authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';
