@@ -24,7 +24,7 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [studentId, setStudentId] = useState("");
   const [email, setEmail] = useState("");
-  const [department, setDepartment] = useState("Computer Science & Engineering");
+  const [department, setDepartment] = useState("IST-2026");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -150,14 +150,14 @@ export default function RegisterPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Student Roll No.
+                    USN
                   </label>
                   <div className="relative">
                     <GraduationCap className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       required
-                      placeholder="CS2024-082"
+                      placeholder="2102508..."
                       value={studentId}
                       onChange={(e) => setStudentId(e.target.value)}
                       className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 uppercase"
@@ -185,7 +185,7 @@ export default function RegisterPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Department / Branch
+                  Branch
                 </label>
                 <div className="relative">
                   <BookOpen className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -194,22 +194,8 @@ export default function RegisterPage() {
                     onChange={(e) => setDepartment(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   >
-                    <option value="Computer Science & Engineering">
-                      Computer Science & Engineering
-                    </option>
-                    <option value="Electronics & Communication">
-                      Electronics & Communication
-                    </option>
-                    <option value="Mechanical Engineering">
-                      Mechanical Engineering
-                    </option>
-                    <option value="Civil Engineering">Civil Engineering</option>
-                    <option value="Electrical Engineering">
-                      Electrical Engineering
-                    </option>
-                    <option value="Information Technology">
-                      Information Technology
-                    </option>
+                    <option value="IST-2026">IST-2026</option>
+                    <option value="IST-2025">IST-2025</option>
                   </select>
                 </div>
               </div>
