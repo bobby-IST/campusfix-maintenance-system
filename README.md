@@ -37,7 +37,7 @@ An enterprise-grade, full-stack campus infrastructure maintenance operations and
 * **Audit CSV Export**: Download filtered complaint reports with 1 click.
 
 ### 🤖 4. Google Gemini AI Triage Engine
-* Server-side route handler using the official `@google/genai` SDK and model `gemini-2.5-flash`.
+* Server-side route handler using the official `@google/genai` SDK and model `gemini-3.8-flash` (with automatic `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` fallbacks).
 * Automatically infers maintenance category, assigns priority (*Low, Medium, High, Critical*), generates a concise summary, and recommends step-by-step repair workflows.
 * Advisory review mode: Suggestions are displayed to technicians and administrators for review before acceptance.
 
@@ -45,7 +45,7 @@ An enterprise-grade, full-stack campus infrastructure maintenance operations and
 * **API Key Authentication**: Authenticates external clients via Bearer token with SHA-256 one-way hashing.
 * **REST Endpoints**: CRUD operations for complaints, status transitions, technician assignments, and analytics.
 * **Real-time Webhook Dispatcher**: Dispatches cryptographically signed JSON payloads with **HMAC SHA-256** signatures (`X-Webhook-Signature`).
-* **SSRF Protection**: Prevents Server-Side Request Forgery by denying cloud metadata and private subnets.
+* **SSRF Protection**: Prevents Server-Side Request Forgery by denying cloud metadata endpoints everywhere and loopback/private subnets in production.
 
 ---
 
@@ -53,11 +53,11 @@ An enterprise-grade, full-stack campus infrastructure maintenance operations and
 
 | Layer | Technology |
 | :--- | :--- |
-| **Framework** | Next.js 14 / 15 (App Router, Server Components & Route Handlers) |
+| **Framework** | Next.js 14 (App Router, Server Components & Route Handlers) |
 | **Language** | TypeScript (Strict Typing) |
 | **Styling** | Tailwind CSS + Lucide React Icons |
 | **Database & Auth** | Supabase (PostgreSQL with Row Level Security, Auth, Storage) |
-| **AI Intelligence** | Google Gemini API (`@google/genai`, `gemini-2.5-flash`) |
+| **AI Intelligence** | Google Gemini API (`@google/genai`, `gemini-3.8-flash`) |
 | **Security** | SHA-256 API Key Hashing, HMAC SHA-256 Webhooks, SSRF Protection |
 | **Deployment** | Vercel (Edge-ready full-stack serverless) |
 
@@ -117,9 +117,10 @@ z:\gen-ai\
 │   │   └── AppContext.tsx                      # Unified state, notifications & Supabase sync
 │   ├── lib/
 │   │   ├── supabase/                           # client.ts, server.ts, admin.ts, storage.ts, complaints.ts
+│   │   ├── db-service.ts                       # Server-side Supabase & fallback data access layer
 │   │   ├── gemini.ts                           # Google Gen AI client & fallback rule engine
 │   │   ├── api-auth.ts                         # Bearer token validator & SHA-256 hasher
-│   │   ├── api-store.ts                        # Shared global state for REST routes
+│   │   ├── api-store.ts                        # Shared fallback state for REST routes
 │   │   ├── validations.ts                      # Zod request & payload validation schemas
 │   │   ├── webhooks.ts                         # HMAC signer, dispatcher & SSRF validator
 │   │   └── utils.ts                            # Tailwind class merge & date formatters
@@ -159,6 +160,7 @@ Add your Supabase and Google Gemini keys to `.env.local`:
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
 SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
 GEMINI_API_KEY=your-gemini-api-key
 ```
@@ -171,58 +173,42 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 ---
 
-## 👥 Built-in Demonstration Accounts
+## 👥 Pre-Seeded Auth & Demonstration Accounts
 
-Use the **Demo Role Switcher Bar** pinned at the top of the browser to switch roles instantly without logging in again:
+All 3 role presets on `/login` exist as real Supabase Auth accounts (default password `password123`), and the **Demo Role Switcher Bar** also lets you preview views rapidly:
 
 | Role | Name | Email | Focus Area |
 | :--- | :--- | :--- | :--- |
-| **Student** | Aarav Sharma (`CS2023-042`) | `aarav.sharma@college.edu` | File & track complaints, upload photos |
-| **Maintenance Staff** | Suresh Nair (`EMP-PLUMB-02`) | `suresh.nair@staff.college.edu` | Accept tickets, resolve, add remarks |
-| **Administrator** | Dr. Ananya Sen (`ADM-EST-01`) | `ananya.sen@college.edu` | Dispatch staff, view metrics, export CSV |
+| **Student** | Aarav Sharma (`CS2024001`) | `aarav.sharma@college.edu` | File & track complaints, upload photos |
+| **Maintenance Staff** | Suresh Nair | `suresh.nair@staff.college.edu` | Accept assigned tickets, resolve, add remarks |
+| **Administrator** | Dr. Ananya Sen | `ananya.sen@college.edu` | Dispatch staff, view metrics, export CSV |
 
 ---
 
 ## 🌐 Complete Vercel Production Deployment Guide
 
-Deploying CampusFix to Vercel takes under 5 minutes:
+### Step 1: GitHub Repository (`hih634789-eng`)
+Your code is already pushed to `https://github.com/hih634789-eng/campusfix-maintenance-system` (`master` branch). `.gitignore` excludes `.env.local`, `.vercel`, and `supabase/.temp/` so no secrets are ever pushed.
+```bash
+git push -u origin master
+```
 
-### Step 1: Push Code to GitHub
-1. Initialize a git repository and commit all files:
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit: College Maintenance Complaint & Tracking System"
-   ```
-2. Create a new repository on [GitHub](https://github.com) (e.g. `college-maintenance-system`).
-3. Link and push your code:
-   ```bash
-   git remote add origin https://github.com/your-username/college-maintenance-system.git
-   git branch -M main
-   git push -u origin main
-   ```
-   *(Notice that `.gitignore` prevents `.env.local` or any secrets from being uploaded).*
-
-### Step 2: Set Up Supabase Cloud
-1. Log in to [Supabase](https://supabase.com).
-2. Open your project $\rightarrow$ click **SQL Editor**.
-3. Copy the entire contents of [supabase/schema.sql](supabase/schema.sql), paste it, and click **Run**.
-4. *(Optional)* Paste [supabase/seed.sql](supabase/seed.sql) to add sample demo data.
-5. In **Project Settings $\rightarrow$ API**, note down:
-   * **Project URL**
-   * **anon / public key**
-   * **service_role key**
+### Step 2: Supabase Cloud Setup (`buaxhgopkqqbksimlcoj`)
+Your database schema (`supabase/schema.sql`), RLS policies, `complaint-images` storage bucket, and Auth triggers are already applied.
+For production deployment, in the **Supabase Dashboard → Authentication → URL Configuration**:
+* Set **Site URL** to `https://your-app.vercel.app`
+* Add `https://your-app.vercel.app/**` to **Redirect URLs**
 
 ### Step 3: Deploy on Vercel
-1. Log in to [Vercel](https://vercel.com) and click **Add New... $\rightarrow$ Project**.
-2. Select your `college-maintenance-system` repository.
-3. In the **Environment Variables** section, add:
-   * `NEXT_PUBLIC_APP_URL`: `https://your-project.vercel.app`
-   * `NEXT_PUBLIC_SUPABASE_URL`: `https://your-project-id.supabase.co`
-   * `NEXT_PUBLIC_SUPABASE_ANON_KEY`: `your-supabase-anon-key`
-   * `SUPABASE_SERVICE_ROLE_KEY`: `your-supabase-service-role-key`
-   * `GEMINI_API_KEY`: `your-google-gemini-api-key`
-4. Click **Deploy**. Vercel will run `npm run build` and output your live production URL!
+1. Log in to [Vercel](https://vercel.com) (using GitHub `hih634789-eng`) and click **Add New... → Project**, then import **`campusfix-maintenance-system`** (or run `npx vercel login` and `npx vercel --prod` from CLI).
+2. In **Project Settings → Environment Variables**, add:
+   * `NEXT_PUBLIC_APP_URL`: `https://your-app.vercel.app`
+   * `NEXT_PUBLIC_SUPABASE_URL`: `https://buaxhgopkqqbksimlcoj.supabase.co`
+   * `NEXT_PUBLIC_SUPABASE_ANON_KEY`: *(Supabase anon public key)*
+   * `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: *(Supabase publishable key)*
+   * `SUPABASE_SERVICE_ROLE_KEY`: *(Server-only secret)*
+   * `GEMINI_API_KEY`: *(Server-only secret)*
+3. Click **Deploy** (Vercel uses `vercel.json` + `npm run build` automatically) and verify `/api/db-check` on your live URL.
 
 ---
 
