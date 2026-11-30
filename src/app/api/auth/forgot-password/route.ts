@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import nodemailer from "nodemailer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ADMIN_EMAIL, STAFF_EMAIL } from "@/lib/auth-guard";
 import { ForgotPasswordSchema } from "@/lib/validations";
@@ -11,12 +12,35 @@ function maskEmailAddress(email: string): string {
   return `${prefix}${"*".repeat(Math.max(3, local.length - prefix.length))}@${domain}`;
 }
 
+function buildResetEmailHtml(displayName: string, resetUrl: string): string {
+  return `
+    <div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="margin:0 0 12px;color:#0f172a;">CampusFix — Update Your Password</h2>
+      <p style="color:#475569;font-size:14px;line-height:1.6;">Hello <strong>${displayName}</strong>,</p>
+      <p style="color:#475569;font-size:14px;line-height:1.6;">
+        We received a request to update the password for your CampusFix account. Click the button below to choose a new password:
+      </p>
+      <p style="margin:24px 0;">
+        <a href="${resetUrl}" style="display:inline-block;padding:12px 22px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:600;border-radius:8px;font-size:14px;">
+          Update Password
+        </a>
+      </p>
+      <p style="color:#64748b;font-size:12px;line-height:1.5;">
+        If the button doesn&apos;t work, copy and paste this link into your browser:<br />
+        <a href="${resetUrl}" style="color:#2563eb;word-break:break-all;">${resetUrl}</a>
+      </p>
+      <p style="color:#94a3b8;font-size:11px;margin-top:20px;">
+        If you did not request this, you can safely ignore this email.
+      </p>
+    </div>
+  `;
+}
+
 /**
  * POST /api/auth/forgot-password
- * Sends a secure Supabase password recovery / update email ONLY for:
- * - Authorized Admin (ujwalm.guttedar@intellipaat.com)
- * - Authorized Staff (navaneeth.kamath@intellipaat.com)
- * - Active, already-registered allowlisted IST-2025 Student USNs
+ * Sends a secure Supabase password update email ONLY for authorized Admin, Staff, or registered allowlisted Students.
+ * Uses Resend or custom SMTP when configured (bypassing Supabase's 2/hr built-in email limit),
+ * and falls back gracefully to Supabase Auth's built-in mailer.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -113,7 +137,94 @@ export async function POST(req: NextRequest) {
     ).replace(/\/$/, "");
 
     const redirectTo = `${baseUrl}/reset-password`;
+    const maskedEmail = maskEmailAddress(targetEmail);
 
+    // Path 1: Custom Resend API (no Supabase 2/hr email rate limit)
+    const resendApiKey = process.env.RESEND_API_KEY;
+    if (resendApiKey) {
+      const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
+        type: "recovery",
+        email: targetEmail,
+        options: { redirectTo },
+      });
+
+      if (linkErr || !linkData?.properties?.action_link) {
+        return NextResponse.json(
+          { error: linkErr?.message || "Failed to generate recovery link." },
+          { status: 500 }
+        );
+      }
+
+      const resendRes = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: process.env.SMTP_FROM || "CampusFix Support <onboarding@resend.dev>",
+          to: [targetEmail],
+          subject: "CampusFix — Update Your Password",
+          html: buildResetEmailHtml(displayName, linkData.properties.action_link),
+        }),
+      });
+
+      if (!resendRes.ok) {
+        const resendErr = await resendRes.json().catch(() => ({}));
+        return NextResponse.json(
+          { error: resendErr?.message || "Resend email delivery failed." },
+          { status: 502 }
+        );
+      }
+
+      return NextResponse.json({
+        sent: true,
+        name: displayName,
+        maskedEmail,
+        message: `Password update link sent to ${maskedEmail}. Check your inbox (and spam folder) to set a new password.`,
+      });
+    }
+
+    // Path 2: Custom SMTP via Nodemailer (e.g. Gmail App Password, no Supabase 2/hr rate limit)
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+    if (smtpUser && smtpPass) {
+      const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
+        type: "recovery",
+        email: targetEmail,
+        options: { redirectTo },
+      });
+
+      if (linkErr || !linkData?.properties?.action_link) {
+        return NextResponse.json(
+          { error: linkErr?.message || "Failed to generate recovery link." },
+          { status: 500 }
+        );
+      }
+
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || "smtp.gmail.com",
+        port: Number(process.env.SMTP_PORT || 465),
+        secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : true,
+        auth: { user: smtpUser, pass: smtpPass },
+      });
+
+      await transporter.sendMail({
+        from: process.env.SMTP_FROM || `CampusFix Support <${smtpUser}>`,
+        to: targetEmail,
+        subject: "CampusFix — Update Your Password",
+        html: buildResetEmailHtml(displayName, linkData.properties.action_link),
+      });
+
+      return NextResponse.json({
+        sent: true,
+        name: displayName,
+        maskedEmail,
+        message: `Password update link sent to ${maskedEmail}. Check your inbox (and spam folder) to set a new password.`,
+      });
+    }
+
+    // Path 3: Supabase built-in emailer fallback
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     const anonKey =
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
@@ -134,13 +245,20 @@ export async function POST(req: NextRequest) {
     );
 
     if (resetErr) {
+      const isRateLimited =
+        resetErr.status === 429 ||
+        resetErr.message?.toLowerCase().includes("rate limit");
+
       return NextResponse.json(
-        { error: resetErr.message || "Failed to send password update email." },
-        { status: resetErr.status || 400 }
+        {
+          error: isRateLimited
+            ? "Hourly email limit (2/hr) reached on Supabase's free built-in mailer. Please wait ~1 hour, configure SMTP_USER/SMTP_PASS (or Resend), or ask the Admin (Ujwal) to generate a direct Reset Link in Admin → Manage Users."
+            : resetErr.message || "Failed to send password update email.",
+          rateLimited: isRateLimited,
+        },
+        { status: isRateLimited ? 429 : resetErr.status || 400 }
       );
     }
-
-    const maskedEmail = maskEmailAddress(targetEmail);
 
     return NextResponse.json({
       sent: true,
