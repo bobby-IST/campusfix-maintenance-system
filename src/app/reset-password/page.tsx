@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useApp } from "@/context/AppContext";
+import type { EmailOtpType } from "@supabase/supabase-js";
 import {
   Building2,
   Lock,
@@ -20,7 +21,6 @@ function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const { refreshSession } = useApp();
 
-  const urlError = searchParams.get("error");
   const [checkingSession, setCheckingSession] = useState(true);
   const [hasRecoverySession, setHasRecoverySession] = useState(false);
   const [accountLabel, setAccountLabel] = useState("");
@@ -29,32 +29,109 @@ function ResetPasswordForm() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState(
-    urlError ? "This password reset link is invalid or has expired. Request a new one from Sign In." : ""
-  );
+  const [errorMsg, setErrorMsg] = useState("");
   const [updated, setUpdated] = useState(false);
 
   useEffect(() => {
     const supabase = createClient();
 
-    const checkUser = async () => {
+    const hydrateUser = (user: any) => {
+      if (!user) return;
+      setHasRecoverySession(true);
+      const name =
+        user.user_metadata?.full_name || user.email || "Authorized User";
+      const usn = user.user_metadata?.student_id;
+      setAccountLabel(usn ? `${name} (USN: ${usn})` : name);
+      setAccountRole(user.user_metadata?.role || "student");
+      setErrorMsg("");
+    };
+
+    const initRecovery = async () => {
       try {
+        // 1. Handle implicit hash tokens (#access_token=...&refresh_token=...&type=recovery)
+        if (typeof window !== "undefined" && window.location.hash) {
+          const hashParams = new URLSearchParams(
+            window.location.hash.substring(1)
+          );
+          const hashErrDesc =
+            hashParams.get("error_description") || hashParams.get("error");
+          const accessToken = hashParams.get("access_token");
+          const refreshToken = hashParams.get("refresh_token");
+
+          if (hashErrDesc) {
+            setErrorMsg(decodeURIComponent(hashErrDesc.replace(/\+/g, " ")));
+            setCheckingSession(false);
+            return;
+          }
+
+          if (accessToken && refreshToken) {
+            const { data, error } = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+            window.history.replaceState(null, "", "/reset-password");
+            if (error) {
+              setErrorMsg(error.message || "Could not verify reset link.");
+              setCheckingSession(false);
+              return;
+            }
+            if (data?.user) {
+              hydrateUser(data.user);
+              setCheckingSession(false);
+              return;
+            }
+          }
+        }
+
+        // 2. Handle PKCE (?code=...) or OTP token_hash (?token_hash=...&type=recovery)
+        const code = searchParams.get("code");
+        const tokenHash = searchParams.get("token_hash");
+        const type = searchParams.get("type") as EmailOtpType | null;
+        const urlErr =
+          searchParams.get("error_description") || searchParams.get("error");
+
+        if (code) {
+          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+          if (!error && data?.user) {
+            hydrateUser(data.user);
+            setCheckingSession(false);
+            return;
+          }
+          if (error) {
+            setErrorMsg(error.message);
+          }
+        } else if (tokenHash && type) {
+          const { data, error } = await supabase.auth.verifyOtp({
+            token_hash: tokenHash,
+            type,
+          });
+          if (!error && data?.user) {
+            hydrateUser(data.user);
+            setCheckingSession(false);
+            return;
+          }
+          if (error) {
+            setErrorMsg(error.message);
+          }
+        } else if (urlErr) {
+          setErrorMsg(
+            "This password reset link is invalid or has expired. Request a new one from Sign In."
+          );
+        }
+
+        // 3. Fallback: check if user session already exists (e.g. via /auth/callback)
         const {
           data: { user },
         } = await supabase.auth.getUser();
         if (user) {
-          setHasRecoverySession(true);
-          const name = user.user_metadata?.full_name || user.email || "Authorized User";
-          const usn = user.user_metadata?.student_id;
-          setAccountLabel(usn ? `${name} (USN: ${usn})` : name);
-          setAccountRole(user.user_metadata?.role || "student");
+          hydrateUser(user);
         }
       } finally {
         setCheckingSession(false);
       }
     };
 
-    checkUser();
+    initRecovery();
 
     const {
       data: { subscription },
@@ -63,13 +140,7 @@ function ResetPasswordForm() {
         (event === "PASSWORD_RECOVERY" || event === "SIGNED_IN") &&
         session?.user
       ) {
-        const user = session.user;
-        setHasRecoverySession(true);
-        const name = user.user_metadata?.full_name || user.email || "Authorized User";
-        const usn = user.user_metadata?.student_id;
-        setAccountLabel(usn ? `${name} (USN: ${usn})` : name);
-        setAccountRole(user.user_metadata?.role || "student");
-        setErrorMsg("");
+        hydrateUser(session.user);
         setCheckingSession(false);
       }
     });
@@ -77,7 +148,7 @@ function ResetPasswordForm() {
     return () => {
       subscription.unsubscribe();
     };
-  }, []);
+  }, [searchParams]);
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();

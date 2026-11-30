@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
         : configuredUrl || "http://localhost:3000"
     ).replace(/\/$/, "");
 
-    const redirectTo = `${baseUrl}/auth/callback?next=/reset-password`;
+    const redirectTo = `${baseUrl}/reset-password`;
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     const anonKey =
@@ -121,7 +121,11 @@ export async function POST(req: NextRequest) {
       "";
 
     const anonClient = createClient(supabaseUrl, anonKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+        flowType: "implicit",
+      },
     });
 
     const { error: resetErr } = await anonClient.auth.resetPasswordForEmail(
