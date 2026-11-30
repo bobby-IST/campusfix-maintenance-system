@@ -34,9 +34,9 @@ export default function SubmitComplaintPage() {
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<ComplaintCategory>("electrical");
   const [priority, setPriority] = useState<ComplaintPriority>("medium");
-  const [building, setBuilding] = useState("Dr. APJ Abdul Kalam Block");
-  const [block, setBlock] = useState("Block B");
-  const [floor, setFloor] = useState("2nd Floor");
+  const [building, setBuilding] = useState("C Block");
+  const [block, setBlock] = useState("Block C");
+  const [floor, setFloor] = useState("Floor 1");
   const [roomNumber, setRoomNumber] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -214,11 +214,7 @@ export default function SubmitComplaintPage() {
                     onChange={(e) => setBuilding(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   >
-                    <option value="Dr. APJ Abdul Kalam Block">Dr. APJ Abdul Kalam Block</option>
-                    <option value="Sir CV Raman Tech Center">Sir CV Raman Tech Center</option>
-                    <option value="Academic Core Complex">Academic Core Complex</option>
-                    <option value="Central Knowledge Hub (Library)">Central Knowledge Hub (Library)</option>
-                    <option value="Student Activity Center">Student Activity Center</option>
+                    <option value="C Block">C Block</option>
                   </select>
                 </div>
 
@@ -231,11 +227,7 @@ export default function SubmitComplaintPage() {
                     onChange={(e) => setBlock(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   >
-                    <option value="Block A">Block A</option>
-                    <option value="Block B">Block B</option>
                     <option value="Block C">Block C</option>
-                    <option value="North Wing">North Wing</option>
-                    <option value="East Wing">East Wing</option>
                   </select>
                 </div>
 
@@ -248,11 +240,7 @@ export default function SubmitComplaintPage() {
                     onChange={(e) => setFloor(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   >
-                    <option value="Ground Floor">Ground Floor</option>
-                    <option value="1st Floor">1st Floor</option>
-                    <option value="2nd Floor">2nd Floor</option>
-                    <option value="3rd Floor">3rd Floor</option>
-                    <option value="4th Floor">4th Floor</option>
+                    <option value="Floor 1">Floor 1</option>
                   </select>
                 </div>
 
@@ -260,14 +248,27 @@ export default function SubmitComplaintPage() {
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Room / Lab Number *
                   </label>
-                  <input
-                    type="text"
+                  <select
                     required
-                    placeholder="e.g. Lab 4 / Room 302"
                     value={roomNumber}
                     onChange={(e) => setRoomNumber(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
+                  >
+                    <option value="" disabled>
+                      Select room (C1–C10 / Diamond Room)
+                    </option>
+                    <option value="C1">C1</option>
+                    <option value="C2">C2</option>
+                    <option value="C3">C3</option>
+                    <option value="C4">C4</option>
+                    <option value="C5">C5</option>
+                    <option value="C6">C6</option>
+                    <option value="C7">C7</option>
+                    <option value="C8">C8</option>
+                    <option value="C9">C9</option>
+                    <option value="C10">C10</option>
+                    <option value="Diamond Room">Diamond Room</option>
+                  </select>
                 </div>
               </div>
             </div>

@@ -42,8 +42,8 @@ export const CreateComplaintSchema = z.object({
     .string({ error: "Field 'building' is required." })
     .trim()
     .min(2, "Field 'building' is required."),
-  block: z.string().trim().optional().default("Block A"),
-  floor: z.string().trim().optional().default("Ground Floor"),
+  block: z.string().trim().optional().default("Block C"),
+  floor: z.string().trim().optional().default("Floor 1"),
   roomNumber: z
     .string({ error: "Field 'roomNumber' is required." })
     .trim()
