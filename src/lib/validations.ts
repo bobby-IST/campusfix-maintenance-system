@@ -134,3 +134,9 @@ export const StrictLoginSchema = z.object({
     .string({ error: "Password is required." })
     .min(1, "Password is required."),
 });
+
+export const ForgotPasswordSchema = z.object({
+  role: z.enum(["student", "staff", "admin"]),
+  usn: z.string().trim().optional(),
+  email: z.string().trim().optional(),
+});

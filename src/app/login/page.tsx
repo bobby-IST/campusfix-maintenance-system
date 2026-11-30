@@ -4,7 +4,6 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
-import { createClient } from "@/lib/supabase/client";
 import { UserRole } from "@/types";
 import {
   Building2,
@@ -45,6 +44,10 @@ export default function LoginPage() {
 
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [resetUsn, setResetUsn] = useState("");
+  const [resetSending, setResetSending] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const [resetSuccessMsg, setResetSuccessMsg] = useState("");
   const [resetSent, setResetSent] = useState(false);
 
   const handleRoleSelect = (role: UserRole) => {
@@ -315,21 +318,22 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {selectedRole !== "student" && (
-              <div className="flex items-center justify-end text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResetEmail(email);
-                    setResetSent(false);
-                    setShowResetModal(true);
-                  }}
-                  className="font-semibold text-blue-600 hover:underline"
-                >
-                  Forgot password?
-                </button>
-              </div>
-            )}
+            <div className="flex items-center justify-end text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetUsn(usn);
+                  setResetEmail(email);
+                  setResetError("");
+                  setResetSuccessMsg("");
+                  setResetSent(false);
+                  setShowResetModal(true);
+                }}
+                className="font-semibold text-blue-600 hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
 
             <button
               type="submit"
@@ -374,7 +378,7 @@ export default function LoginPage() {
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <h3 className="text-sm font-bold text-slate-900">
-                Reset Password
+                Reset / Update Password
               </h3>
               <button
                 onClick={() => setShowResetModal(false)}
@@ -387,10 +391,8 @@ export default function LoginPage() {
             {resetSent ? (
               <div className="text-center py-4 space-y-2 text-xs">
                 <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                <p className="font-bold text-slate-900">Reset Email Dispatched</p>
-                <p className="text-slate-500">
-                  If an authorized account exists for <strong>{resetEmail}</strong>, a reset link has been sent.
-                </p>
+                <p className="font-bold text-slate-900">Update Password Link Sent</p>
+                <p className="text-slate-600 leading-relaxed">{resetSuccessMsg}</p>
                 <button
                   onClick={() => setShowResetModal(false)}
                   className="mt-2 px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold"
@@ -402,27 +404,85 @@ export default function LoginPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  setResetSending(true);
+                  setResetError("");
                   try {
-                    const supabase = createClient();
-                    await supabase.auth.resetPasswordForEmail(resetEmail);
-                  } catch {
-                    // ignore
+                    const body =
+                      selectedRole === "student"
+                        ? { role: "student", usn: resetUsn.trim().toUpperCase() }
+                        : { role: selectedRole, email: resetEmail.trim().toLowerCase() };
+
+                    const res = await fetch("/api/auth/forgot-password", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(body),
+                    });
+                    const json = await res.json();
+                    if (!res.ok) {
+                      setResetError(json.error || "Unable to send password update email.");
+                      setResetSending(false);
+                      return;
+                    }
+                    setResetSuccessMsg(json.message || "Password reset email sent.");
+                    setResetSent(true);
+                  } catch (err: any) {
+                    setResetError(err?.message || "Network error sending reset link.");
+                  } finally {
+                    setResetSending(false);
                   }
-                  setResetSent(true);
                 }}
                 className="space-y-3 text-xs"
               >
-                <p className="text-slate-600">
-                  Enter your registered account email to receive a password reset link.
+                {resetError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <span>{resetError}</span>
+                  </div>
+                )}
+
+                {selectedRole === "student" ? (
+                  <>
+                    <p className="text-slate-600">
+                      Enter your registered <strong>IST-2025 USN</strong>. We will send an <strong>Update Password</strong> link to the email linked to your account.
+                    </p>
+                    <input
+                      type="text"
+                      required
+                      value={resetUsn}
+                      onChange={(e) => setResetUsn(e.target.value.toUpperCase())}
+                      placeholder="2102508..."
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-900 uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                    {usnLookup?.allowed && resetUsn.trim().toUpperCase() === usnLookup.usn && (
+                      <p className="text-[11px] font-semibold text-emerald-700">
+                        Account: {usnLookup.fullName}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p className="text-slate-600">
+                      Enter your authorized email address to receive an <strong>Update Password</strong> link.
+                    </p>
+                    <input
+                      type="email"
+                      required
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      placeholder={
+                        selectedRole === "admin"
+                          ? "ujwalm.guttedar@intellipaat.com"
+                          : "navaneeth.kamath@intellipaat.com"
+                      }
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </>
+                )}
+
+                <p className="text-[10px] text-slate-400">
+                  For account security, current passwords are encrypted and cannot be viewed in plain text — use the email link to set a new password.
                 </p>
-                <input
-                  type="email"
-                  required
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="name@intellipaat.com"
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                />
+
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
@@ -433,9 +493,10 @@ export default function LoginPage() {
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold"
+                    disabled={resetSending}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg font-semibold"
                   >
-                    Send Reset Link
+                    {resetSending ? "Sending..." : "Send Update Link"}
                   </button>
                 </div>
               </form>
