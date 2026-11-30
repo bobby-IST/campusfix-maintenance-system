@@ -27,15 +27,9 @@ export default function StaffDashboard() {
   const [resolvingTicketId, setResolvingTicketId] = useState<string | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState("");
 
-  // Complaints assigned to this staff or active maintenance pool
+  // Strictly show complaints assigned to the authenticated maintenance staff user
   const assignedComplaints = complaints.filter(
-    (c) =>
-      c.assignedTo?.id === currentUser.id ||
-      c.assignedTo?.name === currentUser.name ||
-      c.status === "in_progress" ||
-      c.status === "assigned" ||
-      c.status === "resolved" ||
-      c.status === "closed"
+    (c) => c.assignedTo?.id === currentUser.id
   );
 
   const activeCount = assignedComplaints.filter(

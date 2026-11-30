@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
@@ -14,68 +14,120 @@ import {
   Wrench,
   ShieldCheck,
   ArrowRight,
-  Sparkles,
   CheckCircle2,
+  AlertCircle,
+  User,
+  Loader2,
 } from "lucide-react";
+
+interface UsnLookupResult {
+  allowed: boolean;
+  usn?: string;
+  fullName?: string;
+  branch?: string;
+  alreadyRegistered?: boolean;
+  message?: string;
+}
 
 export default function LoginPage() {
   const router = useRouter();
-  const { switchRole } = useApp();
+  const { refreshSession } = useApp();
+
   const [selectedRole, setSelectedRole] = useState<UserRole>("student");
-  const [email, setEmail] = useState("aarav.sharma@college.edu");
-  const [password, setPassword] = useState("password123");
+  const [usn, setUsn] = useState("");
+  const [usnLookup, setUsnLookup] = useState<UsnLookupResult | null>(null);
+  const [lookingUpUsn, setLookingUpUsn] = useState(false);
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
   const [resetSent, setResetSent] = useState(false);
 
   const handleRoleSelect = (role: UserRole) => {
     setSelectedRole(role);
+    setErrorMsg("");
+    setPassword("");
     if (role === "student") {
-      setEmail("aarav.sharma@college.edu");
+      setEmail("");
     } else if (role === "staff") {
-      setEmail("suresh.nair@staff.college.edu");
+      setEmail("navaneeth.kamath@intellipaat.com");
     } else {
-      setEmail("ananya.sen@college.edu");
+      setEmail("ujwalm.guttedar@intellipaat.com");
     }
   };
+
+  // Automatic Student Name lookup once USN is entered
+  useEffect(() => {
+    if (selectedRole !== "student") return;
+    const normalized = usn.trim().toUpperCase();
+    if (normalized.length < 5) {
+      setUsnLookup(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLookingUpUsn(true);
+      try {
+        const res = await fetch(
+          `/api/auth/usn?usn=${encodeURIComponent(normalized)}`,
+          { signal: controller.signal }
+        );
+        const json = await res.json();
+        setUsnLookup(json);
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          setUsnLookup(null);
+        }
+      } finally {
+        setLookingUpUsn(false);
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [usn, selectedRole]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg("");
 
     try {
-      const supabase = createClient();
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
+      const payload =
+        selectedRole === "student"
+          ? { role: "student", usn: usn.trim().toUpperCase(), password }
+          : { role: selectedRole, email: email.trim().toLowerCase(), password };
+
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       });
 
-      if (data?.user) {
-        const userRole =
-          (data.user.user_metadata?.role as UserRole) || selectedRole;
-        switchRole(userRole);
+      const json = await res.json();
+
+      if (!res.ok) {
+        setErrorMsg(json.error || "Invalid credentials or unauthorized user.");
         setLoading(false);
-        if (userRole === "student") router.push("/student");
-        else if (userRole === "staff") router.push("/staff");
-        else router.push("/admin");
         return;
       }
-    } catch {
-      // In demo mode or fallback
-    }
 
-    setTimeout(() => {
-      switchRole(selectedRole);
+      await refreshSession();
+
+      if (selectedRole === "admin") router.push("/admin");
+      else if (selectedRole === "staff") router.push("/staff");
+      else router.push("/student");
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Unable to complete sign in.");
       setLoading(false);
-      if (selectedRole === "student") {
-        router.push("/student");
-      } else if (selectedRole === "staff") {
-        router.push("/staff");
-      } else {
-        router.push("/admin");
-      }
-    }, 300);
+    }
   };
 
   return (
@@ -92,16 +144,16 @@ export default function LoginPage() {
           CampusFix Portal
         </h2>
         <p className="mt-1 text-center text-xs text-blue-200">
-          College Maintenance Complaint and Tracking System
+          Authorized Access Only • IST Maintenance Tracking System
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
         <div className="bg-white py-8 px-6 shadow-2xl rounded-2xl border border-slate-100 sm:px-10">
-          {/* Quick Role Selector */}
+          {/* Strict Role Selector */}
           <div className="mb-6">
             <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-              Select Your Role
+              Select Account Role
             </label>
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -146,21 +198,105 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                College Email Address
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
+            {errorMsg && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span>{errorMsg}</span>
               </div>
-            </div>
+            )}
+
+            {selectedRole === "student" ? (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Student USN
+                  </label>
+                  <div className="relative">
+                    <GraduationCap className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      placeholder="2102508..."
+                      value={usn}
+                      onChange={(e) => setUsn(e.target.value.toUpperCase())}
+                      className="w-full pl-10 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 uppercase"
+                    />
+                    {lookingUpUsn && (
+                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Automatically filled Student Name from USN */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Student Name (Auto-filled)
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      readOnly
+                      value={
+                        usnLookup?.allowed
+                          ? `${usnLookup.fullName} (${usnLookup.branch || "IST-2025"})`
+                          : ""
+                      }
+                      placeholder="Enter your valid USN above to verify name..."
+                      className={`w-full pl-10 pr-3.5 py-2.5 border rounded-xl text-xs font-semibold focus:outline-none ${
+                        usnLookup?.allowed
+                          ? "bg-emerald-50/70 border-emerald-300 text-emerald-900"
+                          : "bg-slate-100 border-slate-200 text-slate-500"
+                      }`}
+                    />
+                  </div>
+
+                  {usnLookup && !usnLookup.allowed && (
+                    <p className="mt-1.5 text-[11px] font-medium text-rose-600">
+                      {usnLookup.message || "USN not authorized."}
+                    </p>
+                  )}
+
+                  {usnLookup?.allowed && !usnLookup.alreadyRegistered && (
+                    <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
+                      <span className="font-semibold">
+                        Verified: {usnLookup.fullName}.
+                      </span>{" "}
+                      Complete one-time registration before signing in:{" "}
+                      <Link
+                        href={`/register?usn=${encodeURIComponent(usnLookup.usn || usn)}`}
+                        className="font-bold text-blue-700 underline"
+                      >
+                        Register now →
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {selectedRole === "admin"
+                    ? "Authorized Admin Email"
+                    : "Authorized Staff Email"}
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    placeholder={
+                      selectedRole === "admin"
+                        ? "ujwalm.guttedar@intellipaat.com"
+                        : "navaneeth.kamath@intellipaat.com"
+                    }
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -171,6 +307,7 @@ export default function LoginPage() {
                 <input
                   type="password"
                   required
+                  placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -178,53 +315,54 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs">
-              <label className="flex items-center text-slate-600">
-                <input
-                  type="checkbox"
-                  defaultChecked
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 mr-1.5"
-                />
-                Remember me
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setResetEmail(email);
-                  setResetSent(false);
-                  setShowResetModal(true);
-                }}
-                className="font-semibold text-blue-600 hover:underline"
-              >
-                Forgot password?
-              </button>
-            </div>
+            {selectedRole !== "student" && (
+              <div className="flex items-center justify-end text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetEmail(email);
+                    setResetSent(false);
+                    setShowResetModal(true);
+                  }}
+                  className="font-semibold text-blue-600 hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
+            )}
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={
+                loading ||
+                (selectedRole === "student" &&
+                  (!usnLookup?.allowed || !usnLookup?.alreadyRegistered))
+              }
               className="w-full mt-2 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-md shadow-blue-500/20 transition-all flex items-center justify-center gap-2"
             >
-              <span>{loading ? "Authenticating..." : `Sign In as ${selectedRole.toUpperCase()}`}</span>
+              <span>
+                {loading
+                  ? "Verifying..."
+                  : `Sign In as ${selectedRole.toUpperCase()}`}
+              </span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </form>
 
-          {/* Demonstration Notice */}
           <div className="mt-6 pt-4 border-t border-slate-100 bg-slate-50 p-3 rounded-xl text-[11px] text-slate-500">
             <span className="font-semibold text-slate-700 block mb-0.5">
-              Demonstration Mode Active:
+              Strict Allowlist Enforcement Active:
             </span>
-            Clicking sign in automatically authenticates as the selected role without needing password setup.
+            Only allowlisted IST-2025 student USNs and authorized Admin/Staff emails can access CampusFix and file complaints.
           </div>
 
           <p className="mt-4 text-center text-xs text-slate-600">
-            Don&apos;t have a student account?{" "}
+            First-time student?{" "}
             <Link
               href="/register"
               className="font-semibold text-blue-600 hover:underline"
             >
-              Register here
+              Register with your USN
             </Link>
           </p>
         </div>
@@ -236,7 +374,7 @@ export default function LoginPage() {
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <h3 className="text-sm font-bold text-slate-900">
-                Reset Campus Password
+                Reset Password
               </h3>
               <button
                 onClick={() => setShowResetModal(false)}
@@ -251,7 +389,7 @@ export default function LoginPage() {
                 <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
                 <p className="font-bold text-slate-900">Reset Email Dispatched</p>
                 <p className="text-slate-500">
-                  If an account exists for <strong>{resetEmail}</strong>, instructions have been sent via Supabase Auth.
+                  If an authorized account exists for <strong>{resetEmail}</strong>, a reset link has been sent.
                 </p>
                 <button
                   onClick={() => setShowResetModal(false)}
@@ -268,21 +406,21 @@ export default function LoginPage() {
                     const supabase = createClient();
                     await supabase.auth.resetPasswordForEmail(resetEmail);
                   } catch {
-                    // graceful fallback
+                    // ignore
                   }
                   setResetSent(true);
                 }}
                 className="space-y-3 text-xs"
               >
                 <p className="text-slate-600">
-                  Enter your college email address to receive a password reset link.
+                  Enter your registered account email to receive a password reset link.
                 </p>
                 <input
                   type="email"
                   required
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="student@college.edu"
+                  placeholder="name@intellipaat.com"
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
                 <div className="flex justify-end gap-2 pt-1">
@@ -308,4 +446,3 @@ export default function LoginPage() {
     </div>
   );
 }
-

@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import {
   LayoutDashboard,
@@ -29,7 +29,8 @@ interface SidebarProps {
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
-  const { currentRole, currentUser } = useApp();
+  const router = useRouter();
+  const { currentRole, currentUser, signOut } = useApp();
 
   const studentLinks = [
     { href: "/student", label: "Dashboard", icon: LayoutDashboard },
@@ -105,19 +106,22 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         {/* Current User Quick Snippet */}
         <div className="p-4 mx-3 my-3 bg-slate-800/60 rounded-xl border border-slate-800">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center font-bold text-sm">
-              {currentUser.name
+            <div className="w-9 h-9 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center font-bold text-sm shrink-0">
+              {(currentUser.name || "U")
                 .split(" ")
+                .filter(Boolean)
                 .map((n) => n[0])
                 .join("")
                 .slice(0, 2)}
             </div>
             <div className="overflow-hidden">
               <p className="text-xs font-semibold text-white truncate">
-                {currentUser.name}
+                {currentUser.name || "Campus User"}
               </p>
               <p className="text-[11px] text-slate-400 truncate">
-                {currentUser.department}
+                {currentUser.studentId
+                  ? `${currentUser.studentId} • ${currentUser.department}`
+                  : currentUser.department}
               </p>
             </div>
           </div>
@@ -157,7 +161,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 
           <div className="pt-5 mt-4 border-t border-slate-800/80">
             <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
-              System Views
+              Account
             </p>
             <Link
               href="/"
@@ -165,18 +169,23 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
             >
               <span className="flex items-center gap-2.5">
                 <ExternalLink className="w-4 h-4 text-slate-500" />
-                Public Landing Page
+                Landing Page
               </span>
             </Link>
-            <Link
-              href="/login"
-              className="flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
+            <button
+              type="button"
+              onClick={async () => {
+                onClose();
+                await signOut();
+                router.push("/login");
+              }}
+              className="w-full flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-slate-800/80 transition-colors"
             >
               <span className="flex items-center gap-2.5">
-                <LogOut className="w-4 h-4 text-slate-500" />
-                Auth / Sign In
+                <LogOut className="w-4 h-4" />
+                Sign Out
               </span>
-            </Link>
+            </button>
           </div>
         </div>
 

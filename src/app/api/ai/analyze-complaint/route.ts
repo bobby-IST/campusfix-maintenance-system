@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeComplaintWithGemini } from "@/lib/gemini";
 import { AiAnalyzeSchema } from "@/lib/validations";
+import { verifyAuthenticatedSession } from "@/lib/auth-guard";
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await verifyAuthenticatedSession();
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: "Unauthorized: Sign in to use Gemini AI complaint analysis." },
+        { status: 401 }
+      );
+    }
+
     const rawBody = await req.json().catch(() => null);
     const parsed = AiAnalyzeSchema.safeParse(rawBody);
 

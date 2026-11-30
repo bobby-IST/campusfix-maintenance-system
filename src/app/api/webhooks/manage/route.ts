@@ -10,6 +10,7 @@ import {
 } from "@/lib/webhooks";
 import { WebhookSubscribeSchema } from "@/lib/validations";
 import { apiErrorResponse } from "@/lib/api-auth";
+import { verifyAuthenticatedSession } from "@/lib/auth-guard";
 
 const validEvents: WebhookEventType[] = [
   "complaint.submitted",
@@ -18,11 +19,21 @@ const validEvents: WebhookEventType[] = [
   "complaint.resolved",
 ];
 
+async function requireAdminSession() {
+  const sessionUser = await verifyAuthenticatedSession();
+  if (!sessionUser || sessionUser.role !== "admin") {
+    return apiErrorResponse("Forbidden: Admin session required.", sessionUser ? 403 : 401);
+  }
+  return null;
+}
+
 /**
  * GET /api/webhooks/manage
  * Returns all webhook subscriptions and delivery logs for the Admin Console
  */
 export async function GET() {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   const [subscriptions, logs] = await Promise.all([
     getWebhookSubscriptions(),
     getWebhookLogs(),
@@ -38,6 +49,8 @@ export async function GET() {
  * Registers a webhook subscription or triggers a test delivery from the Admin Console
  */
 export async function POST(req: NextRequest) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   const body = await req.json().catch(() => null);
 
   if (body?.action === "test") {
@@ -92,6 +105,8 @@ export async function POST(req: NextRequest) {
  * Toggles a webhook subscription active/paused state
  */
 export async function PATCH(req: NextRequest) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   const body = await req.json().catch(() => null);
   if (!body?.id) {
     return apiErrorResponse("Webhook 'id' is required.", 400);
@@ -108,6 +123,8 @@ export async function PATCH(req: NextRequest) {
  * Removes a webhook subscription
  */
 export async function DELETE(req: NextRequest) {
+  const denied = await requireAdminSession();
+  if (denied) return denied;
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) {

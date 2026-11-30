@@ -43,6 +43,7 @@ export default function SubmitComplaintPage() {
   const [uploadError, setUploadError] = useState("");
   const [aiAnalysis, setAiAnalysis] = useState<ComplaintAiAnalysis | undefined>(undefined);
   const [submittedTicket, setSubmittedTicket] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const categories = [
@@ -67,16 +68,17 @@ export default function SubmitComplaintPage() {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError("");
     if (!title.trim() || !description.trim() || !roomNumber.trim()) {
-      alert("Please fill in the title, description, and room number.");
+      setSubmitError("Please fill in the title, description, and room number.");
       return;
     }
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      const ticketNumber = addComplaint({
+    try {
+      const ticketNumber = await addComplaint({
         title,
         description,
         category,
@@ -88,9 +90,12 @@ export default function SubmitComplaintPage() {
         imageUrls: imageUrl ? [imageUrl] : [],
         aiAnalysis,
       });
-      setIsSubmitting(false);
       setSubmittedTicket(ticketNumber);
-    }, 350);
+    } catch (err: any) {
+      setSubmitError(err?.message || "Failed to submit complaint.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -148,6 +153,12 @@ export default function SubmitComplaintPage() {
 
         {!submittedTicket && (
           <form onSubmit={handleSubmit} className="space-y-6">
+            {submitError && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span>{submitError}</span>
+              </div>
+            )}
             {/* Step 1: Select Category */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-3">
               <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">

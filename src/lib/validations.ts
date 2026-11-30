@@ -105,3 +105,32 @@ export const WebhookSubscribeSchema = z.object({
     .optional(),
   secret: z.string().min(8).optional(),
 });
+
+export const RegisterStudentSchema = z.object({
+  usn: z
+    .string({ error: "USN is required." })
+    .trim()
+    .min(5, "Valid USN is required.")
+    .max(25, "Invalid USN length."),
+  phone: z
+    .string({ error: "Phone number is required." })
+    .trim()
+    .min(7, "Enter a valid phone number.")
+    .max(20, "Phone number is too long."),
+  email: z
+    .string({ error: "Email address is required." })
+    .trim()
+    .email("Enter a valid email address."),
+  password: z
+    .string({ error: "Password is required." })
+    .min(6, "Password must be at least 6 characters."),
+});
+
+export const StrictLoginSchema = z.object({
+  role: z.enum(["student", "staff", "admin"]),
+  usn: z.string().trim().optional(),
+  email: z.string().trim().optional(),
+  password: z
+    .string({ error: "Password is required." })
+    .min(1, "Password is required."),
+});

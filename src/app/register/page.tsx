@@ -1,10 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "@/context/AppContext";
-import { createClient } from "@/lib/supabase/client";
 import {
   Building2,
   Lock,
@@ -16,67 +15,113 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertCircle,
+  Loader2,
 } from "lucide-react";
 
-export default function RegisterPage() {
+interface UsnLookupResult {
+  allowed: boolean;
+  usn?: string;
+  fullName?: string;
+  branch?: string;
+  alreadyRegistered?: boolean;
+  message?: string;
+}
+
+function RegisterFormContent() {
   const router = useRouter();
-  const { switchRole } = useApp();
-  const [fullName, setFullName] = useState("");
-  const [studentId, setStudentId] = useState("");
+  const searchParams = useSearchParams();
+  const { refreshSession } = useApp();
+
+  const initialUsn = (searchParams.get("usn") || "").trim().toUpperCase();
+  const [usn, setUsn] = useState(initialUsn);
+  const [usnLookup, setUsnLookup] = useState<UsnLookupResult | null>(null);
+  const [lookingUpUsn, setLookingUpUsn] = useState(false);
+
   const [email, setEmail] = useState("");
-  const [department, setDepartment] = useState("IST-2026");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [successName, setSuccessName] = useState("");
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setErrorMsg("");
-
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            full_name: fullName,
-            student_id: studentId,
-            department,
-            phone,
-            role: "student",
-          },
-        },
-      });
-
-      if (error) {
-        setErrorMsg(error.message || "Could not complete registration.");
-        setLoading(false);
-        return;
-      }
-
-      if (data?.user && !data?.session) {
-        setNeedsEmailConfirm(true);
-        setSuccess(true);
-        setLoading(false);
-        return;
-      }
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Unexpected error during registration.");
-      setLoading(false);
+  useEffect(() => {
+    const normalized = usn.trim().toUpperCase();
+    if (normalized.length < 5) {
+      setUsnLookup(null);
       return;
     }
 
-    setLoading(false);
-    setSuccess(true);
-    switchRole("student");
-    setTimeout(() => {
-      router.push("/student");
-    }, 1000);
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLookingUpUsn(true);
+      try {
+        const res = await fetch(
+          `/api/auth/usn?usn=${encodeURIComponent(normalized)}`,
+          { signal: controller.signal }
+        );
+        const json = await res.json();
+        setUsnLookup(json);
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          setUsnLookup(null);
+        }
+      } finally {
+        setLookingUpUsn(false);
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [usn]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg("");
+
+    if (!usnLookup?.allowed) {
+      setErrorMsg("Enter a valid USN from the approved IST-2025 roster.");
+      return;
+    }
+
+    if (usnLookup.alreadyRegistered) {
+      setErrorMsg("This USN is already registered. Please sign in instead.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          usn: usn.trim().toUpperCase(),
+          phone: phone.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+        }),
+      });
+
+      const json = await res.json();
+
+      if (!res.ok) {
+        setErrorMsg(json.error || "Could not complete registration.");
+        setLoading(false);
+        return;
+      }
+
+      setSuccessName(json.user?.name || usnLookup.fullName || "Student");
+      await refreshSession();
+
+      setTimeout(() => {
+        router.push("/student");
+      }, 900);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Unexpected error during registration.");
+      setLoading(false);
+    }
   };
 
   return (
@@ -93,34 +138,23 @@ export default function RegisterPage() {
           Student Registration
         </h2>
         <p className="mt-1 text-center text-xs text-blue-200">
-          Create your account to submit and track campus maintenance requests
+          Enter your authorized IST-2025 USN to auto-fill your name and create your password
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
         <div className="bg-white py-8 px-6 shadow-2xl rounded-2xl border border-slate-100 sm:px-10">
-          {success ? (
+          {successName ? (
             <div className="text-center py-6 space-y-3">
               <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-7 h-7" />
               </div>
               <h3 className="text-base font-bold text-slate-900">
-                Registration Successful!
+                Welcome, {successName}!
               </h3>
               <p className="text-xs text-slate-500">
-                {needsEmailConfirm
-                  ? "Please check your email inbox to verify your account, then sign in."
-                  : "Redirecting you to the Student Maintenance Portal..."}
+                Registration successful. Redirecting to your Student Portal...
               </p>
-              {needsEmailConfirm && (
-                <Link
-                  href="/login"
-                  className="inline-flex items-center gap-1.5 mt-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl"
-                >
-                  <span>Go to Sign In</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              )}
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3.5">
@@ -130,22 +164,6 @@ export default function RegisterPage() {
                   <span>{errorMsg}</span>
                 </div>
               )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Full Name
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Aarav Sharma"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                  />
-                </div>
-              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -158,10 +176,13 @@ export default function RegisterPage() {
                       type="text"
                       required
                       placeholder="2102508..."
-                      value={studentId}
-                      onChange={(e) => setStudentId(e.target.value)}
-                      className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 uppercase"
+                      value={usn}
+                      onChange={(e) => setUsn(e.target.value.toUpperCase())}
+                      className="w-full pl-10 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 uppercase"
                     />
+                    {lookingUpUsn && (
+                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                    )}
                   </div>
                 </div>
 
@@ -177,10 +198,44 @@ export default function RegisterPage() {
                       placeholder="+91 98765..."
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                      className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                     />
                   </div>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Full Name (Auto-filled from USN)
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    readOnly
+                    required
+                    value={usnLookup?.allowed ? usnLookup.fullName || "" : ""}
+                    placeholder="Auto-fills once valid USN is entered"
+                    className={`w-full pl-10 pr-3.5 py-2.5 border rounded-xl text-xs font-semibold focus:outline-none ${
+                      usnLookup?.allowed
+                        ? "bg-emerald-50/70 border-emerald-300 text-emerald-900"
+                        : "bg-slate-100 border-slate-200 text-slate-500"
+                    }`}
+                  />
+                </div>
+                {usnLookup && !usnLookup.allowed && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600">
+                    {usnLookup.message}
+                  </p>
+                )}
+                {usnLookup?.allowed && usnLookup.alreadyRegistered && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-700">
+                    This USN is already registered.{" "}
+                    <Link href="/login" className="text-blue-700 underline font-bold">
+                      Sign in here →
+                    </Link>
+                  </p>
+                )}
               </div>
 
               <div>
@@ -190,11 +245,10 @@ export default function RegisterPage() {
                 <div className="relative">
                   <BookOpen className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <select
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    value={usnLookup?.branch || "IST-2025"}
+                    disabled
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none"
                   >
-                    <option value="IST-2026">IST-2026</option>
                     <option value="IST-2025">IST-2025</option>
                   </select>
                 </div>
@@ -202,14 +256,14 @@ export default function RegisterPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  College Email Address
+                  Email Address (for Login &amp; Notifications)
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
                     required
-                    placeholder="student@college.edu"
+                    placeholder="your.email@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
@@ -238,7 +292,9 @@ export default function RegisterPage() {
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={
+                    loading || !usnLookup?.allowed || Boolean(usnLookup?.alreadyRegistered)
+                  }
                   className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-md shadow-blue-500/20 transition-all flex items-center justify-center gap-2"
                 >
                   <span>{loading ? "Creating Account..." : "Complete Registration"}</span>
@@ -249,12 +305,12 @@ export default function RegisterPage() {
           )}
 
           <p className="mt-4 text-center text-xs text-slate-600">
-            Already have an account?{" "}
+            Already registered?{" "}
             <Link
               href="/login"
               className="font-semibold text-blue-600 hover:underline"
             >
-              Sign In here
+              Sign In with USN
             </Link>
           </p>
         </div>
@@ -263,3 +319,16 @@ export default function RegisterPage() {
   );
 }
 
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-950 flex items-center justify-center text-white text-xs">
+          Loading registration form...
+        </div>
+      }
+    >
+      <RegisterFormContent />
+    </Suspense>
+  );
+}

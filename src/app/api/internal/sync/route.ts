@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getApiComplaints, updateApiComplaints } from "@/lib/api-store";
-import {
-  dbAssignComplaintStaff,
-  dbCreateComplaint,
-  dbGetComplaintById,
-  dbUpdateComplaintStatus,
-} from "@/lib/db-service";
+import { dbGetComplaintById } from "@/lib/db-service";
+import { verifyAuthenticatedSession } from "@/lib/auth-guard";
 import { dispatchWebhookEvent, WebhookEventType } from "@/lib/webhooks";
 import { Complaint } from "@/types";
 
@@ -14,85 +10,51 @@ const UUID_REGEX =
 
 /**
  * POST /api/internal/sync
- * Synchronizes frontend UI state mutations with Supabase PostgreSQL (if not already persisted)
- * and fires real webhooks.
+ * Dispatches real webhooks for authenticated UI complaint mutations stored in Supabase.
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { action, complaint, complaints } = body as {
-      action: "create" | "assign" | "status_update" | "priority_update" | "sync_all";
-      complaint?: Complaint;
-      complaints?: Complaint[];
-    };
-
-    const currentStore = getApiComplaints();
-
-    if (action === "sync_all" && Array.isArray(complaints)) {
-      updateApiComplaints(complaints);
-      return NextResponse.json({ synced: true, count: complaints.length });
+    const sessionUser = await verifyAuthenticatedSession();
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: "Unauthorized: Valid CampusFix session required." },
+        { status: 401 }
+      );
     }
+
+    const body = await req.json();
+    const { action, complaint } = body as {
+      action: "create" | "assign" | "status_update" | "priority_update";
+      complaint?: Complaint;
+    };
 
     if (!complaint) {
       return NextResponse.json({ error: "Missing complaint payload" }, { status: 400 });
     }
 
-    let syncedComplaint: Complaint = complaint;
-    const isUuid = UUID_REGEX.test(complaint.id);
-
-    if (action === "create") {
-      const existing = isUuid ? await dbGetComplaintById(complaint.id) : null;
-      if (!existing) {
-        syncedComplaint = await dbCreateComplaint(
-          {
-            title: complaint.title,
-            description: complaint.description,
-            category: complaint.category,
-            priority: complaint.priority,
-            building: complaint.building,
-            block: complaint.block,
-            floor: complaint.floor,
-            roomNumber: complaint.roomNumber,
-            imageUrls: complaint.imageUrls,
-            studentId: complaint.studentId,
-            studentName: complaint.studentName,
-            studentEmail: complaint.studentEmail,
-            studentPhone: complaint.studentPhone,
-            department: complaint.department,
-          },
-          "CampusFix Portal UI"
-        );
-      }
-    } else if (action === "assign" && complaint.assignedTo) {
-      const existing = await dbGetComplaintById(complaint.id);
-      if (existing && UUID_REGEX.test(existing.id) && existing.assignedTo?.id !== complaint.assignedTo.id) {
-        const updated = await dbAssignComplaintStaff(
-          existing.id,
-          {
-            staffId: complaint.assignedTo.id,
-            staffName: complaint.assignedTo.name,
-            staffEmail: complaint.assignedTo.email,
-            staffPhone: complaint.assignedTo.phone,
-            staffDepartment: complaint.assignedTo.department,
-          },
-          "CampusFix Portal UI"
-        );
-        if (updated) syncedComplaint = updated;
-      }
-    } else if (action === "status_update") {
-      const existing = await dbGetComplaintById(complaint.id);
-      if (existing && UUID_REGEX.test(existing.id) && existing.status !== complaint.status) {
-        const latestRemark = complaint.updates?.[0]?.remarks;
-        const updated = await dbUpdateComplaintStatus(
-          existing.id,
-          complaint.status,
-          latestRemark,
-          "CampusFix Portal UI"
-        );
-        if (updated) syncedComplaint = updated;
-      }
+    if ((action === "assign" || action === "priority_update") && sessionUser.role !== "admin") {
+      return NextResponse.json(
+        { error: "Forbidden: Only Administrators can assign staff or override priority." },
+        { status: 403 }
+      );
     }
 
+    if (
+      action === "status_update" &&
+      sessionUser.role !== "admin" &&
+      sessionUser.role !== "staff"
+    ) {
+      return NextResponse.json(
+        { error: "Forbidden: Only Staff or Admin can update complaint status." },
+        { status: 403 }
+      );
+    }
+
+    const syncedComplaint =
+      (UUID_REGEX.test(complaint.id) ? await dbGetComplaintById(complaint.id) : null) ||
+      complaint;
+
+    const currentStore = getApiComplaints();
     const existsIdx = currentStore.findIndex((c) => c.id === syncedComplaint.id);
     if (existsIdx >= 0) {
       currentStore[existsIdx] = syncedComplaint;

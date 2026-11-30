@@ -297,6 +297,19 @@ export async function markNotificationReadInDb(notificationId: string) {
     .eq("id", notificationId);
 }
 
+export async function markAllNotificationsReadInDb() {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+  await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("user_id", user.id)
+    .eq("is_read", false);
+}
+
 export async function fetchProfilesFromDb() {
   const supabase = createClient();
   const { data, error } = await supabase
@@ -305,4 +318,13 @@ export async function fetchProfilesFromDb() {
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
   return data;
+}
+
+export async function toggleProfileActiveInDb(userId: string, isActive: boolean) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("profiles")
+    .update({ is_active: isActive, updated_at: new Date().toISOString() })
+    .eq("id", userId);
+  if (error) throw new Error(error.message);
 }

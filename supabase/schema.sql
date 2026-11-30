@@ -66,6 +66,19 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_unique_student_usn
+    ON public.profiles (UPPER(student_id))
+    WHERE student_id IS NOT NULL;
+
+-- Strict Allowlist Table: allowed_students (Authoritative USN roster)
+CREATE TABLE IF NOT EXISTS public.allowed_students (
+    usn TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    branch TEXT NOT NULL DEFAULT 'IST-2025',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Table 2: complaints
 CREATE TABLE IF NOT EXISTS public.complaints (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -222,33 +235,101 @@ CREATE TRIGGER trigger_complaints_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION public.set_updated_at();
 
--- 7. AUTOMATIC AUTH PROFILE CREATION TRIGGER
+-- 7. AUTOMATIC AUTH PROFILE CREATION TRIGGER (STRICT ALLOWLIST ENFORCED)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_email TEXT;
+    v_usn TEXT;
+    v_student RECORD;
 BEGIN
-    INSERT INTO public.profiles (id, email, full_name, role, department, phone, student_id)
+    v_email := LOWER(TRIM(COALESCE(NEW.email, '')));
+
+    -- 1. Authorized Administrator (Exclusive)
+    IF v_email = 'ujwalm.guttedar@intellipaat.com' THEN
+        INSERT INTO public.profiles (id, email, full_name, role, department, phone, employee_id, is_active)
+        VALUES (
+            NEW.id,
+            v_email,
+            COALESCE(NULLIF(NEW.raw_user_meta_data->>'full_name', ''), 'Ujwal M Guttedar'),
+            'admin'::public.user_role,
+            'Campus Administration',
+            NULLIF(NEW.raw_user_meta_data->>'phone', ''),
+            'ADM-UJW-01',
+            TRUE
+        )
+        ON CONFLICT (id) DO UPDATE SET
+            role = 'admin'::public.user_role,
+            full_name = EXCLUDED.full_name,
+            department = EXCLUDED.department,
+            updated_at = NOW();
+        RETURN NEW;
+    END IF;
+
+    -- 2. Authorized Maintenance Staff (Exclusive)
+    IF v_email = 'navaneeth.kamath@intellipaat.com' THEN
+        INSERT INTO public.profiles (id, email, full_name, role, department, phone, employee_id, is_active)
+        VALUES (
+            NEW.id,
+            v_email,
+            COALESCE(NULLIF(NEW.raw_user_meta_data->>'full_name', ''), 'Navaneeth Kamath'),
+            'staff'::public.user_role,
+            'Maintenance & Operations',
+            NULLIF(NEW.raw_user_meta_data->>'phone', ''),
+            'EMP-NAV-01',
+            TRUE
+        )
+        ON CONFLICT (id) DO UPDATE SET
+            role = 'staff'::public.user_role,
+            full_name = EXCLUDED.full_name,
+            department = EXCLUDED.department,
+            updated_at = NOW();
+        RETURN NEW;
+    END IF;
+
+    -- 3. Authorized Students (Must match active USN in public.allowed_students)
+    v_usn := UPPER(TRIM(COALESCE(NEW.raw_user_meta_data->>'student_id', '')));
+    IF v_usn = '' THEN
+        RAISE EXCEPTION 'Unauthorized: Only allowlisted IST-2025 USNs or authorized staff/admin emails may register.';
+    END IF;
+
+    SELECT usn, full_name, branch
+    INTO v_student
+    FROM public.allowed_students
+    WHERE UPPER(usn) = v_usn AND is_active = TRUE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Unauthorized: USN % is not permitted to access CampusFix.', v_usn;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM public.profiles
+        WHERE UPPER(student_id) = v_student.usn AND id <> NEW.id
+    ) THEN
+        RAISE EXCEPTION 'USN % is already linked to an existing registered account.', v_student.usn;
+    END IF;
+
+    INSERT INTO public.profiles (id, email, full_name, role, department, phone, student_id, is_active)
     VALUES (
         NEW.id,
-        COALESCE(NEW.email, ''),
-        COALESCE(NULLIF(NEW.raw_user_meta_data->>'full_name', ''), 'Campus User'),
-        CASE
-            WHEN LOWER(COALESCE(NEW.raw_user_meta_data->>'role', '')) IN ('student', 'staff', 'admin')
-            THEN LOWER(NEW.raw_user_meta_data->>'role')::public.user_role
-            ELSE 'student'::public.user_role
-        END,
-        COALESCE(NULLIF(NEW.raw_user_meta_data->>'department', ''), 'General'),
+        v_email,
+        v_student.full_name,
+        'student'::public.user_role,
+        v_student.branch,
         NULLIF(NEW.raw_user_meta_data->>'phone', ''),
-        NULLIF(NEW.raw_user_meta_data->>'student_id', '')
+        v_student.usn,
+        TRUE
     )
     ON CONFLICT (id) DO UPDATE SET
-        full_name = EXCLUDED.full_name,
-        department = EXCLUDED.department,
+        full_name = v_student.full_name,
+        department = v_student.branch,
         phone = COALESCE(EXCLUDED.phone, public.profiles.phone),
         updated_at = NOW();
+
     RETURN NEW;
 END;
 $$;
@@ -279,7 +360,10 @@ SET search_path = public
 AS $$
     SELECT EXISTS (
         SELECT 1 FROM public.profiles
-        WHERE id = auth.uid() AND role = 'admin'::public.user_role
+        WHERE id = auth.uid()
+          AND role = 'admin'::public.user_role
+          AND LOWER(email) = 'ujwalm.guttedar@intellipaat.com'
+          AND is_active = TRUE
     );
 $$;
 
@@ -292,12 +376,18 @@ SET search_path = public
 AS $$
     SELECT EXISTS (
         SELECT 1 FROM public.profiles
-        WHERE id = auth.uid() AND role IN ('staff'::public.user_role, 'admin'::public.user_role)
+        WHERE id = auth.uid()
+          AND is_active = TRUE
+          AND (
+              (role = 'admin'::public.user_role AND LOWER(email) = 'ujwalm.guttedar@intellipaat.com')
+              OR (role = 'staff'::public.user_role AND LOWER(email) = 'navaneeth.kamath@intellipaat.com')
+          )
     );
 $$;
 
 -- 9. ENABLE ROW LEVEL SECURITY
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.allowed_students ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.complaints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.complaint_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.complaint_updates ENABLE ROW LEVEL SECURITY;
@@ -308,18 +398,56 @@ ALTER TABLE public.webhook_logs ENABLE ROW LEVEL SECURITY;
 
 -- 10. RLS POLICIES
 
+-- === ALLOWED STUDENTS POLICIES ===
+DROP POLICY IF EXISTS "Admin manages allowed students" ON public.allowed_students;
+CREATE POLICY "Admin manages allowed students"
+    ON public.allowed_students FOR ALL
+    TO authenticated
+    USING (public.is_admin());
+
+DROP POLICY IF EXISTS "Student can verify own USN record" ON public.allowed_students;
+CREATE POLICY "Student can verify own USN record"
+    ON public.allowed_students FOR SELECT
+    TO authenticated
+    USING (
+        EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid() AND UPPER(p.student_id) = UPPER(allowed_students.usn)
+        )
+    );
+
 -- === PROFILES POLICIES ===
 DROP POLICY IF EXISTS "Profiles are readable by authenticated users" ON public.profiles;
 CREATE POLICY "Profiles are readable by authenticated users"
     ON public.profiles FOR SELECT
     TO authenticated
-    USING (TRUE);
+    USING (
+        id = auth.uid()
+        OR role IN ('staff'::public.user_role, 'admin'::public.user_role)
+        OR public.is_admin()
+        OR (
+            public.current_user_role() = 'staff'::public.user_role
+            AND EXISTS (
+                SELECT 1 FROM public.complaints c
+                WHERE c.student_id = profiles.id AND c.assigned_to = auth.uid()
+            )
+        )
+    );
 
 DROP POLICY IF EXISTS "Users can update their own profile" ON public.profiles;
 CREATE POLICY "Users can update their own profile"
     ON public.profiles FOR UPDATE
     TO authenticated
-    USING (id = auth.uid() OR public.is_admin());
+    USING (id = auth.uid() OR public.is_admin())
+    WITH CHECK (
+        public.is_admin()
+        OR (
+            id = auth.uid()
+            AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
+            AND student_id IS NOT DISTINCT FROM (SELECT p.student_id FROM public.profiles p WHERE p.id = auth.uid())
+            AND full_name = (SELECT p.full_name FROM public.profiles p WHERE p.id = auth.uid())
+        )
+    );
 
 -- === COMPLAINTS POLICIES ===
 DROP POLICY IF EXISTS "Role-based complaint read policy" ON public.complaints;
@@ -336,7 +464,19 @@ DROP POLICY IF EXISTS "Students can create complaints" ON public.complaints;
 CREATE POLICY "Students can create complaints"
     ON public.complaints FOR INSERT
     TO authenticated
-    WITH CHECK (student_id = auth.uid() OR public.is_admin());
+    WITH CHECK (
+        public.is_admin()
+        OR (
+            student_id = auth.uid()
+            AND EXISTS (
+                SELECT 1 FROM public.profiles p
+                JOIN public.allowed_students a ON UPPER(a.usn) = UPPER(p.student_id)
+                WHERE p.id = auth.uid()
+                  AND p.is_active = TRUE
+                  AND a.is_active = TRUE
+            )
+        )
+    );
 
 DROP POLICY IF EXISTS "Staff and Admin can update complaints" ON public.complaints;
 CREATE POLICY "Staff and Admin can update complaints"

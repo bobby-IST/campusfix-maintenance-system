@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import {
   Complaint,
   ComplaintAiAnalysis,
@@ -12,7 +12,6 @@ import {
   ComplaintUpdate,
   AppNotification,
 } from "@/types";
-import { initialComplaints, initialUsers } from "@/lib/mockData";
 import { createClient } from "@/lib/supabase/client";
 import {
   createComplaintInDb,
@@ -24,16 +23,19 @@ import {
   saveAiAnalysisInDb,
   fetchNotificationsFromDb,
   markNotificationReadInDb,
+  markAllNotificationsReadInDb,
   fetchProfilesFromDb,
+  toggleProfileActiveInDb,
 } from "@/lib/supabase/complaints";
 
 interface AppContextType {
   currentUser: UserProfile;
   currentRole: UserRole;
   isSupabaseAuthenticated: boolean;
-  switchRole: (role: UserRole) => void;
+  isAuthLoading: boolean;
+  refreshSession: () => Promise<void>;
+  signOut: () => Promise<void>;
   users: UserProfile[];
-  addUser: (user: Omit<UserProfile, "id" | "createdAt">) => UserProfile;
   toggleUserStatus: (userId: string) => void;
   complaints: Complaint[];
   addComplaint: (newComplaint: {
@@ -47,7 +49,7 @@ interface AppContextType {
     roomNumber: string;
     imageUrls?: string[];
     aiAnalysis?: ComplaintAiAnalysis;
-  }) => string;
+  }) => Promise<string>;
   updateComplaintStatus: (
     id: string,
     newStatus: ComplaintStatus,
@@ -65,48 +67,24 @@ interface AppContextType {
   markAllNotificationsRead: () => void;
 }
 
-const initialNotifications: AppNotification[] = [
-  {
-    id: "notif-1",
-    userId: "user-student-1",
-    targetRole: "student",
-    complaintId: "cmp-001",
-    ticketNumber: "CMP-2026-101",
-    title: "CMP-2026-101 In Progress",
-    message: "Plumber Suresh Nair arrived at Block B 2nd floor corridor.",
-    isRead: false,
-    createdAt: "2026-03-01T10:05:00Z",
-  },
-  {
-    id: "notif-2",
-    userId: "user-admin-1",
-    targetRole: "admin",
-    complaintId: "cmp-002",
-    ticketNumber: "CMP-2026-102",
-    title: "Critical Hazard Escalation",
-    message: "AI detected electrical arc hazard in Room 304 (Lab 3).",
-    isRead: false,
-    createdAt: "2026-03-01T11:02:00Z",
-  },
-  {
-    id: "notif-3",
-    userId: "user-staff-2",
-    targetRole: "staff",
-    complaintId: "cmp-001",
-    ticketNumber: "CMP-2026-101",
-    title: "Work Order Dispatched",
-    message: "High priority plumbing leak assigned in Dr. APJ Abdul Kalam Block.",
-    isRead: false,
-    createdAt: "2026-03-01T09:30:00Z",
-  },
-];
+const GUEST_USER: UserProfile = {
+  id: "",
+  name: "",
+  email: "",
+  role: "student",
+  department: "",
+  isActive: false,
+  createdAt: "",
+};
+
+const ADMIN_EMAIL = "ujwalm.guttedar@intellipaat.com";
+const STAFF_EMAIL = "navaneeth.kamath@intellipaat.com";
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 async function syncWithServerApi(payload: {
-  action: "create" | "assign" | "status_update" | "priority_update" | "sync_all";
-  complaint?: Complaint;
-  complaints?: Complaint[];
+  action: "create" | "assign" | "status_update" | "priority_update";
+  complaint: Complaint;
 }) {
   try {
     await fetch("/api/internal/sync", {
@@ -115,257 +93,246 @@ async function syncWithServerApi(payload: {
       body: JSON.stringify(payload),
     });
   } catch {
-    // non-blocking background sync
+    // non-blocking webhook sync
   }
 }
 
+function mapDbComplaintRow(row: any): Complaint {
+  return {
+    id: row.id,
+    ticketNumber: row.ticket_number,
+    studentId: row.student_id,
+    studentName: row.student?.full_name || row.student_name || "Registered Student",
+    studentEmail: row.student?.email || row.student_email || "",
+    studentPhone: row.student?.phone || row.student_phone,
+    department: row.student?.department || row.department || "IST-2025",
+    title: row.title,
+    description: row.description,
+    category: row.category,
+    priority: row.priority,
+    status: row.status,
+    building: row.building,
+    block: row.block,
+    floor: row.floor,
+    roomNumber: row.room_number,
+    imageUrls: row.image_urls || [],
+    assignedTo: row.assigned_technician
+      ? {
+          id: row.assigned_technician.id,
+          name: row.assigned_technician.full_name,
+          email: row.assigned_technician.email,
+          phone: row.assigned_technician.phone,
+          department: row.assigned_technician.department,
+        }
+      : undefined,
+    aiAnalysis: row.ai_summary
+      ? {
+          suggestedCategory: row.ai_suggested_category || row.category,
+          suggestedPriority: row.ai_suggested_priority || row.priority,
+          confidence: 0.95,
+          summary: row.ai_summary,
+          urgencyReason: "Analyzed via Google Gemini AI",
+          recommendedActions: row.ai_suggested_actions || [],
+        }
+      : undefined,
+    updates: (row.updates || []).map((u: any) => ({
+      id: u.id,
+      complaintId: row.id,
+      userId: u.user_id || "",
+      userName: u.updater?.full_name || "CampusFix System",
+      userRole: u.updater?.role || "staff",
+      previousStatus: u.previous_status,
+      newStatus: u.new_status,
+      remarks: u.remarks,
+      isInternal: u.is_internal,
+      createdAt: u.created_at,
+    })),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    resolvedAt: row.resolved_at,
+  };
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [users, setUsers] = useState<UserProfile[]>(initialUsers);
-  const [currentRole, setCurrentRole] = useState<UserRole>("student");
+  const [users, setUsers] = useState<UserProfile[]>([]);
   const [authUser, setAuthUser] = useState<UserProfile | null>(null);
   const [isSupabaseAuthenticated, setIsSupabaseAuthenticated] = useState(false);
-  const [complaints, setComplaints] = useState<Complaint[]>(initialComplaints);
-  const [notifications, setNotifications] =
-    useState<AppNotification[]>(initialNotifications);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [complaints, setComplaints] = useState<Complaint[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
-  // Hydrate from localStorage and check active Supabase Auth session
-  useEffect(() => {
-    const savedRole = localStorage.getItem("demo_role") as UserRole | null;
-    if (savedRole && ["student", "staff", "admin"].includes(savedRole)) {
-      setCurrentRole(savedRole);
-    }
-
-    const savedUsers = localStorage.getItem("demo_users");
-    if (savedUsers) {
-      try {
-        setUsers(JSON.parse(savedUsers));
-      } catch {
-        // fallback
-      }
-    }
-
-    const savedComplaints = localStorage.getItem("demo_complaints");
-    if (savedComplaints) {
-      try {
-        const parsed = JSON.parse(savedComplaints);
-        setComplaints(parsed);
-        syncWithServerApi({ action: "sync_all", complaints: parsed });
-      } catch {
-        // fallback
-      }
-    }
-
-    const savedNotifs = localStorage.getItem("demo_notifications");
-    if (savedNotifs) {
-      try {
-        setNotifications(JSON.parse(savedNotifs));
-      } catch {
-        // fallback
-      }
-    }
-
-    // Check active Supabase session if configured
-    const checkSupabaseSession = async () => {
-      try {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-        if (!url || url.includes("your-project")) return;
-
-        const supabase = createClient();
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-
-        if (user) {
-          setIsSupabaseAuthenticated(true);
-          const role = (user.user_metadata?.role as UserRole) || "student";
-          setCurrentRole(role);
-          setAuthUser({
-            id: user.id,
-            name: user.user_metadata?.full_name || user.email?.split("@")[0] || "Campus User",
-            email: user.email || "",
-            role,
-            department: user.user_metadata?.department || "General",
-            phone: user.user_metadata?.phone,
-            studentId: user.user_metadata?.student_id,
-            createdAt: user.created_at,
-          });
-
-          // Try loading real database complaints via RLS
-          const dbComplaints = await fetchComplaintsFromDb().catch(() => null);
-          if (dbComplaints && dbComplaints.length > 0) {
-            const mapped: Complaint[] = dbComplaints.map((row: any) => ({
-              id: row.id,
-              ticketNumber: row.ticket_number,
-              studentId: row.student_id,
-              studentName: row.student?.full_name || "Campus Student",
-              studentEmail: row.student?.email || "",
-              studentPhone: row.student?.phone,
-              department: row.student?.department || "General",
-              title: row.title,
-              description: row.description,
-              category: row.category,
-              priority: row.priority,
-              status: row.status,
-              building: row.building,
-              block: row.block,
-              floor: row.floor,
-              roomNumber: row.room_number,
-              imageUrls: row.image_urls || [],
-              assignedTo: row.assigned_technician
-                ? {
-                    id: row.assigned_technician.id,
-                    name: row.assigned_technician.full_name,
-                    email: row.assigned_technician.email,
-                    phone: row.assigned_technician.phone,
-                    department: row.assigned_technician.department,
-                  }
-                : undefined,
-              aiAnalysis: row.ai_summary
-                ? {
-                    suggestedCategory: row.ai_suggested_category || row.category,
-                    suggestedPriority: row.ai_suggested_priority || row.priority,
-                    confidence: 0.95,
-                    summary: row.ai_summary,
-                    urgencyReason: "Analyzed via Google Gemini AI",
-                    recommendedActions: row.ai_suggested_actions || [],
-                  }
-                : undefined,
-              updates: (row.updates || []).map((u: any) => ({
-                id: u.id,
-                complaintId: row.id,
-                userId: u.user_id,
-                userName: u.updater?.full_name || "System User",
-                userRole: u.updater?.role || "staff",
-                previousStatus: u.previous_status,
-                newStatus: u.new_status,
-                remarks: u.remarks,
-                isInternal: u.is_internal,
-                createdAt: u.created_at,
-              })),
-              createdAt: row.created_at,
-              updatedAt: row.updated_at,
-              resolvedAt: row.resolved_at,
-            }));
-            setComplaints(mapped);
-          }
-
-          // Load real profiles & notifications from Supabase
-          const dbProfiles = await fetchProfilesFromDb().catch(() => null);
-          if (dbProfiles && dbProfiles.length > 0) {
-            setUsers(
-              dbProfiles.map((p: any) => ({
-                id: p.id,
-                name: p.full_name,
-                email: p.email,
-                role: p.role,
-                department: p.department || "General",
-                phone: p.phone,
-                studentId: p.student_id,
-                employeeId: p.employee_id,
-                isActive: p.is_active !== false,
-                createdAt: p.created_at,
-              }))
-            );
-          }
-
-          const dbNotifs = await fetchNotificationsFromDb().catch(() => null);
-          if (dbNotifs && dbNotifs.length > 0) {
-            setNotifications(
-              dbNotifs.map((n: any) => ({
-                id: n.id,
-                userId: n.user_id,
-                targetRole: role,
-                complaintId: n.complaint_id,
-                ticketNumber: n.complaint?.ticket_number || "",
-                title: n.title,
-                message: n.message,
-                isRead: n.is_read,
-                createdAt: n.created_at,
-              }))
-            );
-          }
-        }
-      } catch {
-        // Silently ignore if Supabase offline/unconfigured
-      }
-    };
-
-    checkSupabaseSession();
+  const clearClientSessionState = useCallback(() => {
+    setAuthUser(null);
+    setIsSupabaseAuthenticated(false);
+    setUsers([]);
+    setComplaints([]);
+    setNotifications([]);
   }, []);
 
-  const saveComplaints = (newComplaints: Complaint[]) => {
-    setComplaints(newComplaints);
+  const refreshSession = useCallback(async () => {
     try {
-      localStorage.setItem("demo_complaints", JSON.stringify(newComplaints));
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      if (!url || url.includes("your-project")) {
+        clearClientSessionState();
+        setIsAuthLoading(false);
+        return;
+      }
+
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user || !user.email) {
+        clearClientSessionState();
+        setIsAuthLoading(false);
+        return;
+      }
+
+      // Fetch verified profile row from Supabase (enforces allowlist & canonical full_name)
+      const { data: ownProfile } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (!ownProfile || ownProfile.is_active === false) {
+        await supabase.auth.signOut();
+        clearClientSessionState();
+        setIsAuthLoading(false);
+        return;
+      }
+
+      const emailLower = ownProfile.email.trim().toLowerCase();
+      const role = ownProfile.role as UserRole;
+
+      const allowlisted =
+        (role === "admin" && emailLower === ADMIN_EMAIL) ||
+        (role === "staff" && emailLower === STAFF_EMAIL) ||
+        (role === "student" && Boolean(ownProfile.student_id));
+
+      if (!allowlisted) {
+        await supabase.auth.signOut();
+        clearClientSessionState();
+        setIsAuthLoading(false);
+        return;
+      }
+
+      const resolvedUser: UserProfile = {
+        id: ownProfile.id,
+        name: ownProfile.full_name,
+        email: ownProfile.email,
+        role,
+        department: ownProfile.department || "IST-2025",
+        phone: ownProfile.phone,
+        studentId: ownProfile.student_id,
+        employeeId: ownProfile.employee_id,
+        isActive: ownProfile.is_active !== false,
+        createdAt: ownProfile.created_at,
+      };
+
+      setAuthUser(resolvedUser);
+      setIsSupabaseAuthenticated(true);
+
+      const [dbComplaints, dbProfiles, dbNotifs] = await Promise.all([
+        fetchComplaintsFromDb().catch(() => []),
+        fetchProfilesFromDb().catch(() => []),
+        fetchNotificationsFromDb().catch(() => []),
+      ]);
+
+      setComplaints((dbComplaints || []).map(mapDbComplaintRow));
+      setUsers(
+        (dbProfiles || []).map((p: any) => ({
+          id: p.id,
+          name: p.full_name,
+          email: p.email,
+          role: p.role,
+          department: p.department || "IST-2025",
+          phone: p.phone,
+          studentId: p.student_id,
+          employeeId: p.employee_id,
+          isActive: p.is_active !== false,
+          createdAt: p.created_at,
+        }))
+      );
+      setNotifications(
+        (dbNotifs || []).map((n: any) => ({
+          id: n.id,
+          userId: n.user_id,
+          targetRole: role,
+          complaintId: n.complaint_id,
+          ticketNumber: n.complaint?.ticket_number || "",
+          title: n.title,
+          message: n.message,
+          isRead: n.is_read,
+          createdAt: n.created_at,
+        }))
+      );
+    } catch {
+      clearClientSessionState();
+    } finally {
+      setIsAuthLoading(false);
+    }
+  }, [clearClientSessionState]);
+
+  useEffect(() => {
+    // Purge legacy demo storage keys so mock users/complaints never persist
+    try {
+      localStorage.removeItem("demo_role");
+      localStorage.removeItem("demo_users");
+      localStorage.removeItem("demo_complaints");
+      localStorage.removeItem("demo_notifications");
     } catch {
       // ignore
     }
-  };
 
-  const saveUsers = (newUsers: UserProfile[]) => {
-    setUsers(newUsers);
-    try {
-      localStorage.setItem("demo_users", JSON.stringify(newUsers));
-    } catch {
-      // ignore
-    }
-  };
+    refreshSession();
 
-  const saveNotifications = (newNotifs: AppNotification[]) => {
-    setNotifications(newNotifs);
-    try {
-      localStorage.setItem("demo_notifications", JSON.stringify(newNotifs));
-    } catch {
-      // ignore
-    }
-  };
+    const supabase = createClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        clearClientSessionState();
+        setIsAuthLoading(false);
+      } else if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+        refreshSession();
+      }
+    });
 
-  const pushNotification = (notif: Omit<AppNotification, "id" | "isRead" | "createdAt">) => {
-    const newNotif: AppNotification = {
-      ...notif,
-      id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      isRead: false,
-      createdAt: new Date().toISOString(),
+    return () => {
+      subscription.unsubscribe();
     };
-    saveNotifications([newNotif, ...notifications]);
-  };
+  }, [refreshSession, clearClientSessionState]);
 
-  const switchRole = (role: UserRole) => {
-    setCurrentRole(role);
+  const signOut = async () => {
     try {
-      localStorage.setItem("demo_role", role);
+      await fetch("/api/auth/logout", { method: "POST" });
+      const supabase = createClient();
+      await supabase.auth.signOut();
     } catch {
       // ignore
+    } finally {
+      clearClientSessionState();
     }
   };
 
-  const currentUser =
-    (isSupabaseAuthenticated && authUser && authUser.role === currentRole
-      ? authUser
-      : null) ||
-    users.find((u) => u.role === currentRole) ||
-    users.find((u) => u.role === "student") ||
-    users[0];
-
-  const addUser = (userData: Omit<UserProfile, "id" | "createdAt">): UserProfile => {
-    const created: UserProfile = {
-      ...userData,
-      id: `user-${userData.role}-${Date.now()}`,
-      isActive: true,
-      createdAt: new Date().toISOString(),
-    };
-    saveUsers([created, ...users]);
-    return created;
-  };
+  const currentUser = authUser || GUEST_USER;
+  const currentRole: UserRole = currentUser.role || "student";
 
   const toggleUserStatus = (userId: string) => {
-    const updated = users.map((u) =>
-      u.id === userId ? { ...u, isActive: u.isActive === false ? true : false } : u
+    if (currentRole !== "admin") return;
+    const target = users.find((u) => u.id === userId);
+    if (!target || target.email.toLowerCase() === ADMIN_EMAIL) return;
+    const nextActive = target.isActive === false;
+
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, isActive: nextActive } : u))
     );
-    saveUsers(updated);
+    toggleProfileActiveInDb(userId, nextActive).catch(() => {});
   };
 
-  const addComplaint = (data: {
+  const addComplaint = async (data: {
     title: string;
     description: string;
     category: ComplaintCategory;
@@ -376,38 +343,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     roomNumber: string;
     imageUrls?: string[];
     aiAnalysis?: ComplaintAiAnalysis;
-  }): string => {
-    const ticketSeq = 100 + complaints.length + 1;
-    const ticketNumber = `CMP-2026-${ticketSeq}`;
-    const newId = `cmp-${Date.now()}`;
-    const now = new Date().toISOString();
+  }): Promise<string> => {
+    if (!isSupabaseAuthenticated || !authUser) {
+      throw new Error("You must sign in with an authorized account to submit a complaint.");
+    }
 
-    const newComplaint: Complaint = {
-      id: newId,
-      ticketNumber,
-      studentId: currentUser.id,
-      studentName: currentUser.name,
-      studentEmail: currentUser.email,
-      studentPhone: currentUser.phone,
-      department: currentUser.department,
-      title: data.title,
-      description: data.description,
-      category: data.category,
-      priority: data.priority,
-      status: "pending",
-      building: data.building,
-      block: data.block,
-      floor: data.floor,
-      roomNumber: data.roomNumber,
-      imageUrls: data.imageUrls || [],
+    const row = await createComplaintInDb({
+      ...data,
+      aiSuggestedCategory: data.aiAnalysis?.suggestedCategory,
+      aiSuggestedPriority: data.aiAnalysis?.suggestedPriority,
+      aiSummary: data.aiAnalysis?.summary,
+      aiSuggestedActions: data.aiAnalysis?.recommendedActions,
+    });
+
+    const now = row.created_at || new Date().toISOString();
+    const mapped: Complaint = {
+      id: row.id,
+      ticketNumber: row.ticket_number,
+      studentId: authUser.id,
+      studentName: authUser.name,
+      studentEmail: authUser.email,
+      studentPhone: authUser.phone,
+      department: authUser.department,
+      title: row.title,
+      description: row.description,
+      category: row.category,
+      priority: row.priority,
+      status: row.status,
+      building: row.building,
+      block: row.block,
+      floor: row.floor,
+      roomNumber: row.room_number,
+      imageUrls: row.image_urls || [],
       aiAnalysis: data.aiAnalysis,
       updates: [
         {
           id: `upd-${Date.now()}`,
-          complaintId: newId,
-          userId: currentUser.id,
-          userName: currentUser.name,
-          userRole: currentUser.role,
+          complaintId: row.id,
+          userId: authUser.id,
+          userName: authUser.name,
+          userRole: authUser.role,
           previousStatus: "pending",
           newStatus: "pending",
           remarks: "Complaint submitted via student portal.",
@@ -415,32 +390,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         },
       ],
       createdAt: now,
-      updatedAt: now,
+      updatedAt: row.updated_at || now,
     };
 
-    saveComplaints([newComplaint, ...complaints]);
-    syncWithServerApi({ action: "create", complaint: newComplaint });
+    setComplaints((prev) => [mapped, ...prev]);
+    syncWithServerApi({ action: "create", complaint: mapped });
 
-    pushNotification({
-      userId: "user-admin-1",
-      targetRole: "admin",
-      complaintId: newId,
-      ticketNumber,
-      title: `New ${data.priority.toUpperCase()} Complaint: ${ticketNumber}`,
-      message: `${currentUser.name} reported "${data.title}" in ${data.building}.`,
-    });
-
-    if (isSupabaseAuthenticated) {
-      createComplaintInDb({
-        ...data,
-        aiSuggestedCategory: data.aiAnalysis?.suggestedCategory,
-        aiSuggestedPriority: data.aiAnalysis?.suggestedPriority,
-        aiSummary: data.aiAnalysis?.summary,
-        aiSuggestedActions: data.aiAnalysis?.recommendedActions,
-      }).catch(() => {});
-    }
-
-    return ticketNumber;
+    return mapped.ticketNumber;
   };
 
   const updateComplaintStatus = (
@@ -449,180 +405,162 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     remarks: string,
     isInternal: boolean = false
   ) => {
+    if (!isSupabaseAuthenticated || !authUser) return;
     let targetComplaint: Complaint | undefined;
     const now = new Date().toISOString();
 
-    const updated = complaints.map((c) => {
-      if (c.id !== id) return c;
-      const newUpdate: ComplaintUpdate = {
-        id: `upd-${Date.now()}`,
-        complaintId: id,
-        userId: currentUser.id,
-        userName: currentUser.name,
-        userRole: currentUser.role,
-        previousStatus: c.status,
-        newStatus,
-        remarks: remarks || `Status transitioned to ${newStatus}.`,
-        isInternal,
-        createdAt: now,
-      };
-      targetComplaint = {
-        ...c,
-        status: newStatus,
-        updatedAt: now,
-        resolvedAt: newStatus === "resolved" ? now : c.resolvedAt,
-        updates: [newUpdate, ...c.updates],
-      };
-      return targetComplaint;
-    });
+    setComplaints((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const newUpdate: ComplaintUpdate = {
+          id: `upd-${Date.now()}`,
+          complaintId: id,
+          userId: authUser.id,
+          userName: authUser.name,
+          userRole: authUser.role,
+          previousStatus: c.status,
+          newStatus,
+          remarks: remarks || `Status transitioned to ${newStatus}.`,
+          isInternal,
+          createdAt: now,
+        };
+        targetComplaint = {
+          ...c,
+          status: newStatus,
+          updatedAt: now,
+          resolvedAt: newStatus === "resolved" ? now : c.resolvedAt,
+          updates: [newUpdate, ...c.updates],
+        };
+        return targetComplaint;
+      })
+    );
 
-    saveComplaints(updated);
-
-    if (targetComplaint) {
-      syncWithServerApi({ action: "status_update", complaint: targetComplaint });
-
-      if (!isInternal) {
-        pushNotification({
-          userId: targetComplaint.studentId,
-          targetRole: "student",
-          complaintId: targetComplaint.id,
-          ticketNumber: targetComplaint.ticketNumber,
-          title: `${targetComplaint.ticketNumber} Updated to ${newStatus.replace("_", " ").toUpperCase()}`,
-          message: remarks || `Status changed by ${currentUser.name}.`,
-        });
-      }
-
-      if (isSupabaseAuthenticated) {
-        updateComplaintStatusInDb(id, newStatus, remarks, isInternal).catch(() => {});
-      }
-    }
+    updateComplaintStatusInDb(id, newStatus, remarks, isInternal)
+      .then(() => {
+        if (targetComplaint) {
+          syncWithServerApi({ action: "status_update", complaint: targetComplaint });
+        }
+      })
+      .catch(() => {});
   };
 
   const assignComplaint = (id: string, staffId: string, notes?: string) => {
-    const staff = users.find((u) => u.id === staffId);
+    if (!isSupabaseAuthenticated || !authUser || authUser.role !== "admin") return;
+    const staff = users.find((u) => u.id === staffId && u.role === "staff");
     if (!staff) return;
 
     let targetComplaint: Complaint | undefined;
     const now = new Date().toISOString();
 
-    const updated = complaints.map((c) => {
-      if (c.id !== id) return c;
-      const newUpdate: ComplaintUpdate = {
-        id: `upd-${Date.now()}`,
-        complaintId: id,
-        userId: currentUser.id,
-        userName: currentUser.name,
-        userRole: currentUser.role,
-        previousStatus: c.status,
-        newStatus: "assigned",
-        remarks:
-          notes ||
-          `Assigned to technician ${staff.name} (${staff.department}).`,
-        createdAt: now,
-      };
-      targetComplaint = {
-        ...c,
-        status: "assigned" as ComplaintStatus,
-        assignedTo: {
-          id: staff.id,
-          name: staff.name,
-          email: staff.email,
-          phone: staff.phone,
-          department: staff.department,
-        },
-        updatedAt: now,
-        updates: [newUpdate, ...c.updates],
-      };
-      return targetComplaint;
-    });
+    setComplaints((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const newUpdate: ComplaintUpdate = {
+          id: `upd-${Date.now()}`,
+          complaintId: id,
+          userId: authUser.id,
+          userName: authUser.name,
+          userRole: authUser.role,
+          previousStatus: c.status,
+          newStatus: "assigned",
+          remarks:
+            notes ||
+            `Assigned to technician ${staff.name} (${staff.department}).`,
+          createdAt: now,
+        };
+        targetComplaint = {
+          ...c,
+          status: "assigned",
+          assignedTo: {
+            id: staff.id,
+            name: staff.name,
+            email: staff.email,
+            phone: staff.phone,
+            department: staff.department,
+          },
+          updatedAt: now,
+          updates: [newUpdate, ...c.updates],
+        };
+        return targetComplaint;
+      })
+    );
 
-    saveComplaints(updated);
-
-    if (targetComplaint) {
-      syncWithServerApi({ action: "assign", complaint: targetComplaint });
-
-      pushNotification({
-        userId: targetComplaint.studentId,
-        targetRole: "student",
-        complaintId: targetComplaint.id,
-        ticketNumber: targetComplaint.ticketNumber,
-        title: `Technician Assigned: ${targetComplaint.ticketNumber}`,
-        message: `${staff.name} (${staff.department}) has been dispatched to your ticket.`,
-      });
-
-      pushNotification({
-        userId: staff.id,
-        targetRole: "staff",
-        complaintId: targetComplaint.id,
-        ticketNumber: targetComplaint.ticketNumber,
-        title: `New Work Order Assigned`,
-        message: `${targetComplaint.ticketNumber}: ${targetComplaint.title} at ${targetComplaint.building}.`,
-      });
-
-      if (isSupabaseAuthenticated) {
-        assignStaffInDb(id, staffId, notes).catch(() => {});
-      }
-    }
+    assignStaffInDb(id, staffId, notes)
+      .then(() => {
+        if (targetComplaint) {
+          syncWithServerApi({ action: "assign", complaint: targetComplaint });
+        }
+      })
+      .catch(() => {});
   };
 
   const updatePriority = (id: string, newPriority: ComplaintPriority) => {
+    if (!isSupabaseAuthenticated || authUser?.role !== "admin") return;
     let targetComplaint: Complaint | undefined;
-    const updated = complaints.map((c) => {
-      if (c.id !== id) return c;
-      targetComplaint = {
-        ...c,
-        priority: newPriority,
-        updatedAt: new Date().toISOString(),
-      };
-      return targetComplaint;
-    });
-    saveComplaints(updated);
-    if (targetComplaint) {
-      syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
-      if (isSupabaseAuthenticated) {
-        updatePriorityInDb(id, newPriority).catch(() => {});
-      }
-    }
+    setComplaints((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        targetComplaint = {
+          ...c,
+          priority: newPriority,
+          updatedAt: new Date().toISOString(),
+        };
+        return targetComplaint;
+      })
+    );
+    updatePriorityInDb(id, newPriority)
+      .then(() => {
+        if (targetComplaint) {
+          syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
+        }
+      })
+      .catch(() => {});
   };
 
   const updateCategory = (id: string, newCategory: ComplaintCategory) => {
+    if (!isSupabaseAuthenticated || authUser?.role !== "admin") return;
     let targetComplaint: Complaint | undefined;
-    const updated = complaints.map((c) => {
-      if (c.id !== id) return c;
-      targetComplaint = {
-        ...c,
-        category: newCategory,
-        updatedAt: new Date().toISOString(),
-      };
-      return targetComplaint;
-    });
-    saveComplaints(updated);
-    if (targetComplaint) {
-      syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
-      if (isSupabaseAuthenticated) {
-        updateCategoryInDb(id, newCategory).catch(() => {});
-      }
-    }
+    setComplaints((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        targetComplaint = {
+          ...c,
+          category: newCategory,
+          updatedAt: new Date().toISOString(),
+        };
+        return targetComplaint;
+      })
+    );
+    updateCategoryInDb(id, newCategory)
+      .then(() => {
+        if (targetComplaint) {
+          syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
+        }
+      })
+      .catch(() => {});
   };
 
   const setComplaintAiAnalysis = (id: string, analysis: ComplaintAiAnalysis) => {
+    if (!isSupabaseAuthenticated) return;
     let targetComplaint: Complaint | undefined;
-    const updated = complaints.map((c) => {
-      if (c.id !== id) return c;
-      targetComplaint = {
-        ...c,
-        aiAnalysis: analysis,
-        updatedAt: new Date().toISOString(),
-      };
-      return targetComplaint;
-    });
-    saveComplaints(updated);
-    if (targetComplaint) {
-      syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
-      if (isSupabaseAuthenticated) {
-        saveAiAnalysisInDb(id, analysis).catch(() => {});
-      }
-    }
+    setComplaints((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        targetComplaint = {
+          ...c,
+          aiAnalysis: analysis,
+          updatedAt: new Date().toISOString(),
+        };
+        return targetComplaint;
+      })
+    );
+    saveAiAnalysisInDb(id, analysis)
+      .then(() => {
+        if (targetComplaint) {
+          syncWithServerApi({ action: "priority_update", complaint: targetComplaint });
+        }
+      })
+      .catch(() => {});
   };
 
   const getComplaintById = (id: string) => {
@@ -630,28 +568,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const roleNotifications = notifications.filter(
-    (n) => !n.targetRole || n.targetRole === currentRole || n.userId === currentUser.id
+    (n) => !authUser || n.userId === authUser.id
   );
 
   const unreadNotificationsCount = roleNotifications.filter((n) => !n.isRead).length;
 
   const markNotificationRead = (id: string) => {
-    const updated = notifications.map((n) =>
-      n.id === id ? { ...n, isRead: true } : n
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
     );
-    saveNotifications(updated);
     if (isSupabaseAuthenticated) {
       markNotificationReadInDb(id).catch(() => {});
     }
   };
 
   const markAllNotificationsRead = () => {
-    const updated = notifications.map((n) =>
-      !n.targetRole || n.targetRole === currentRole || n.userId === currentUser.id
-        ? { ...n, isRead: true }
-        : n
-    );
-    saveNotifications(updated);
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    if (isSupabaseAuthenticated) {
+      markAllNotificationsReadInDb().catch(() => {});
+    }
   };
 
   return (
@@ -660,9 +595,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         currentUser,
         currentRole,
         isSupabaseAuthenticated,
-        switchRole,
+        isAuthLoading,
+        refreshSession,
+        signOut,
         users,
-        addUser,
         toggleUserStatus,
         complaints,
         addComplaint,

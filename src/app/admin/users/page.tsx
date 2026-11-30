@@ -3,35 +3,20 @@
 import React, { useState } from "react";
 import { useApp } from "@/context/AppContext";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
-import { UserProfile, UserRole } from "@/types";
+import { UserRole } from "@/types";
 import { formatDate } from "@/lib/utils";
 import {
-  Users,
   Search,
-  UserPlus,
   Shield,
   GraduationCap,
   Wrench,
-  Mail,
-  Phone,
-  Building,
-  CheckCircle2,
+  ShieldCheck,
 } from "lucide-react";
 
 export default function ManageUsersPage() {
-  const { users, addUser, toggleUserStatus } = useApp();
+  const { users, toggleUserStatus } = useApp();
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [newUser, setNewUser] = useState({
-    name: "",
-    email: "",
-    role: "staff" as UserRole,
-    department: "Electrical Maintenance",
-    phone: "",
-    idNumber: "",
-  });
-  const [successMsg, setSuccessMsg] = useState("");
 
   const filteredUsers = users.filter((u) => {
     const matchesSearch =
@@ -45,31 +30,6 @@ export default function ManageUsersPage() {
 
     return matchesSearch && matchesRole;
   });
-
-  const handleCreateUser = (e: React.FormEvent) => {
-    e.preventDefault();
-    addUser({
-      name: newUser.name,
-      email: newUser.email,
-      role: newUser.role,
-      department: newUser.department,
-      phone: newUser.phone,
-      studentId: newUser.role === "student" ? newUser.idNumber : undefined,
-      employeeId: newUser.role !== "student" ? newUser.idNumber : undefined,
-    });
-
-    setShowAddModal(false);
-    setSuccessMsg(`User ${newUser.name} added to system directory!`);
-    setTimeout(() => setSuccessMsg(""), 3000);
-    setNewUser({
-      name: "",
-      email: "",
-      role: "staff",
-      department: "Electrical Maintenance",
-      phone: "",
-      idNumber: "",
-    });
-  };
 
   const getRoleIcon = (role: UserRole) => {
     switch (role) {
@@ -89,28 +49,18 @@ export default function ManageUsersPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              User Directory & Role Management
+              Registered Campus Directory
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Manage student accounts, maintenance staff technicians, and campus administrators
+              Verified allowlisted IST-2025 student accounts, maintenance staff, and administrator
             </p>
           </div>
 
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Add User / Staff</span>
-          </button>
-        </div>
-
-        {successMsg && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>{successMsg}</span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <span>Strict USN &amp; Role Allowlist Enforced</span>
           </div>
-        )}
+        </div>
 
         {/* Filter & Search Bar */}
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3 items-center justify-between">
@@ -118,7 +68,7 @@ export default function ManageUsersPage() {
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search by name, email, department, or ID..."
+              placeholder="Search by name, email, branch, or USN..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
@@ -177,8 +127,8 @@ export default function ManageUsersPage() {
                 <tr>
                   <th className="py-3 px-4">User</th>
                   <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Department</th>
-                  <th className="py-3 px-4">ID Number</th>
+                  <th className="py-3 px-4">Branch / Department</th>
+                  <th className="py-3 px-4">USN / Staff ID</th>
                   <th className="py-3 px-4">Contact Phone</th>
                   <th className="py-3 px-4">Joined Date</th>
                   <th className="py-3 px-4 text-right">Status</th>
@@ -190,7 +140,7 @@ export default function ManageUsersPage() {
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
                         <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-xs">
-                          {u.name[0]}
+                          {(u.name || "U")[0]}
                         </div>
                         <div>
                           <p className="font-bold text-slate-900">{u.name}</p>
@@ -210,13 +160,18 @@ export default function ManageUsersPage() {
                     </td>
                     <td className="py-3 px-4 text-slate-500">{u.phone || "—"}</td>
                     <td className="py-3 px-4 text-slate-400">
-                      {formatDate(u.createdAt).split(",")[0]}
+                      {u.createdAt ? formatDate(u.createdAt).split(",")[0] : "—"}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
                         onClick={() => toggleUserStatus(u.id)}
-                        title="Click to toggle user active status"
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
+                        disabled={u.role === "admin"}
+                        title={
+                          u.role === "admin"
+                            ? "Primary administrator cannot be suspended"
+                            : "Click to toggle user active status"
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors disabled:opacity-60 ${
                           u.isActive !== false
                             ? "text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
                             : "text-slate-600 bg-slate-100 hover:bg-slate-200"
@@ -236,140 +191,7 @@ export default function ManageUsersPage() {
             </table>
           </div>
         </div>
-
-        {/* Add User Modal */}
-        {showAddModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Register New System User
-                </h3>
-                <button
-                  onClick={() => setShowAddModal(false)}
-                  className="text-slate-400 hover:text-slate-700 text-xs font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateUser} className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">
-                    Full Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Vikram Joshi"
-                    value={newUser.name}
-                    onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">
-                      System Role *
-                    </label>
-                    <select
-                      value={newUser.role}
-                      onChange={(e) =>
-                        setNewUser({ ...newUser, role: e.target.value as UserRole })
-                      }
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 capitalize focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    >
-                      <option value="student">Student</option>
-                      <option value="staff">Maintenance Staff</option>
-                      <option value="admin">Administrator</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">
-                      ID / Roll Number *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="EMP-ELEC-07"
-                      value={newUser.idNumber}
-                      onChange={(e) =>
-                        setNewUser({ ...newUser, idNumber: e.target.value })
-                      }
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 uppercase focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">
-                    Email Address *
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="user@college.edu"
-                    value={newUser.email}
-                    onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">
-                      Department
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Electrical Maintenance"
-                      value={newUser.department}
-                      onChange={(e) =>
-                        setNewUser({ ...newUser, department: e.target.value })
-                      }
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">
-                      Phone Number
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="+91 98..."
-                      value={newUser.phone}
-                      onChange={(e) =>
-                        setNewUser({ ...newUser, phone: e.target.value })
-                      }
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold"
-                  >
-                    Save User Profile
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
       </div>
     </DashboardLayout>
   );
 }
-

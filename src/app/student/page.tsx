@@ -22,9 +22,9 @@ export default function StudentDashboard() {
   const { currentUser, complaints } = useApp();
   const [filterStatus, setFilterStatus] = useState<string>("all");
 
-  // Filter complaints belonging to this student (or all if demo testing)
+  // Strictly show complaints belonging to the authenticated student
   const myComplaints = complaints.filter(
-    (c) => c.studentId === currentUser.id || c.studentName === currentUser.name
+    (c) => c.studentId === currentUser.id
   );
 
   const totalCount = myComplaints.length;
@@ -48,10 +48,12 @@ export default function StudentDashboard() {
             <div>
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/30 text-blue-200 text-xs font-medium mb-2 border border-blue-400/20">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Student Maintenance Portal</span>
+                <span>
+                  Student Portal{currentUser.studentId ? ` • USN ${currentUser.studentId}` : ""} • {currentUser.department}
+                </span>
               </div>
               <h1 className="text-2xl font-black tracking-tight text-white">
-                Welcome back, {currentUser.name}!
+                Welcome back, {currentUser.name || "Student"}!
               </h1>
               <p className="mt-1 text-xs text-blue-100 max-w-xl">
                 Track your active campus facility complaints, see technician updates, or submit a new maintenance request with AI assisted triage.
@@ -116,41 +118,37 @@ export default function StudentDashboard() {
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
               <button
                 onClick={() => setFilterStatus("all")}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  filterStatus === "all"
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === "all"
                     ? "bg-white text-slate-900 shadow-sm font-semibold"
                     : "text-slate-600 hover:text-slate-900"
-                }`}
+                  }`}
               >
                 All ({myComplaints.length})
               </button>
               <button
                 onClick={() => setFilterStatus("in_progress")}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  filterStatus === "in_progress"
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === "in_progress"
                     ? "bg-white text-blue-700 shadow-sm font-semibold"
                     : "text-slate-600 hover:text-slate-900"
-                }`}
+                  }`}
               >
                 In Progress ({inProgressCount})
               </button>
               <button
                 onClick={() => setFilterStatus("pending")}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  filterStatus === "pending"
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === "pending"
                     ? "bg-white text-amber-700 shadow-sm font-semibold"
                     : "text-slate-600 hover:text-slate-900"
-                }`}
+                  }`}
               >
                 Pending ({pendingCount})
               </button>
               <button
                 onClick={() => setFilterStatus("resolved")}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  filterStatus === "resolved"
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === "resolved"
                     ? "bg-white text-emerald-700 shadow-sm font-semibold"
                     : "text-slate-600 hover:text-slate-900"
-                }`}
+                  }`}
               >
                 Resolved ({resolvedCount})
               </button>
