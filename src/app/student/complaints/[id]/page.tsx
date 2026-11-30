@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useApp } from "@/context/AppContext";
@@ -50,6 +50,11 @@ export default function ComplaintDetailsPage() {
   const [newStatus, setNewStatus] = useState<ComplaintStatus>(
     complaint?.status || "in_progress"
   );
+  useEffect(() => {
+    if (complaint?.status) {
+      setNewStatus(complaint.status);
+    }
+  }, [complaint?.status]);
   const [remarks, setRemarks] = useState("");
   const [isInternal, setIsInternal] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -60,6 +65,7 @@ export default function ComplaintDetailsPage() {
 
   // On-demand Gemini AI analysis state
   const [runningAi, setRunningAi] = useState(false);
+  const [aiError, setAiError] = useState("");
   const [aiAcceptedBanner, setAiAcceptedBanner] = useState("");
 
   if (!complaint) {
@@ -120,51 +126,64 @@ export default function ComplaintDetailsPage() {
 
   const handleRunOnDemandAi = async () => {
     setRunningAi(true);
+    setAiError("");
     try {
       const res = await fetch("/api/ai/analyze-complaint", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           description: `${complaint.title}. ${complaint.description}`,
-          location: `${complaint.building}, ${complaint.block}, ${complaint.roomNumber}`,
+          location: `${complaint.building}, ${complaint.block}, ${complaint.floor}, ${complaint.roomNumber}`,
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const catMap: Record<string, ComplaintCategory> = {
-          electrical: "electrical",
-          plumbing: "plumbing",
-          furniture: "furniture",
-          cleaning: "cleaning",
-          internet: "internet",
-          "classroom equipment": "classroom_equipment",
-          classroom_equipment: "classroom_equipment",
-          other: "other",
-        };
-        const prioMap: Record<string, ComplaintPriority> = {
-          low: "low",
-          medium: "medium",
-          high: "high",
-          critical: "critical",
-        };
-        const structured: ComplaintAiAnalysis = {
-          suggestedCategory:
-            catMap[data.category?.toLowerCase()?.trim()] || complaint.category,
-          suggestedPriority:
-            prioMap[data.priority?.toLowerCase()?.trim()] || complaint.priority,
-          confidence: data.confidence || 0.95,
-          summary: data.summary || complaint.title,
-          urgencyReason:
-            data.urgency_rationale || "Analyzed by Google Gemini Triage.",
-          recommendedActions: data.recommended_actions || [
-            data.suggested_action || "Inspect reported area.",
-          ],
-        };
-        setComplaintAiAnalysis(complaint.id, structured);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAiError(data?.error || "Gemini AI analysis failed. Please try again.");
+        return;
       }
+
+      const catMap: Record<string, ComplaintCategory> = {
+        electrical: "electrical",
+        plumbing: "plumbing",
+        furniture: "furniture",
+        cleaning: "cleaning",
+        internet: "internet",
+        "classroom equipment": "classroom_equipment",
+        classroom_equipment: "classroom_equipment",
+        other: "other",
+      };
+      const prioMap: Record<string, ComplaintPriority> = {
+        low: "low",
+        medium: "medium",
+        high: "high",
+        critical: "critical",
+      };
+      const structured: ComplaintAiAnalysis = {
+        suggestedCategory:
+          catMap[data.category?.toLowerCase()?.trim()] || complaint.category,
+        suggestedPriority:
+          prioMap[data.priority?.toLowerCase()?.trim()] || complaint.priority,
+        confidence: data.confidence || 0.95,
+        summary: data.summary || complaint.title,
+        urgencyReason:
+          data.urgency_rationale || "Analyzed by Google Gemini Triage.",
+        recommendedActions:
+          Array.isArray(data.recommended_actions) && data.recommended_actions.length > 0
+            ? data.recommended_actions
+            : [data.suggested_action || "Inspect reported area."],
+      };
+      setComplaintAiAnalysis(complaint.id, structured);
+    } catch (err: any) {
+      setAiError(err?.message || "Unable to reach Gemini AI service.");
     } finally {
       setRunningAi(false);
     }
+  };
+
+  const handleInsertAiRemark = () => {
+    if (!complaint.aiAnalysis) return;
+    const actionsText = complaint.aiAnalysis.recommendedActions.join(" ");
+    setRemarks(actionsText || complaint.aiAnalysis.summary);
   };
 
   const handleAcceptAiSuggestions = () => {
@@ -340,53 +359,81 @@ export default function ComplaintDetailsPage() {
                   <span className="text-[11px] text-indigo-900 font-medium">
                     Review Status: AI suggestions are advisory and can be adopted or overridden.
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleAcceptAiSuggestions}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>
-                      Accept AI Category &amp; Priority (
-                      {complaint.aiAnalysis.suggestedPriority.toUpperCase()})
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleRunOnDemandAi}
+                      disabled={runningAi}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {runningAi ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>{runningAi ? "Analyzing..." : "Re-Analyze with Gemini"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAcceptAiSuggestions}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        Accept AI Category &amp; Priority (
+                        {complaint.aiAnalysis.suggestedPriority.toUpperCase()})
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
+            {aiError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">
+                {aiError}
+              </div>
+            )}
           </div>
         ) : (currentRole === "staff" || currentRole === "admin") ? (
-          <div className="bg-indigo-50/70 rounded-2xl p-4 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                <Cpu className="w-5 h-5" />
+          <div className="bg-indigo-50/70 rounded-2xl p-4 border border-indigo-200 space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                  <Cpu className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-indigo-950">
+                    AI Triage Not Yet Run on This Ticket
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Analyze the student description using Google Gemini to get suggested category, priority, and repair instructions.
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-xs font-bold text-indigo-950">
-                  AI Triage Not Yet Run on This Ticket
-                </h3>
-                <p className="text-[11px] text-slate-600">
-                  Analyze the student description using Google Gemini to get suggested category, priority, and repair instructions.
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={handleRunOnDemandAi}
+                disabled={runningAi}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm shrink-0"
+              >
+                {runningAi ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Analyzing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Run Gemini AI Analysis</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              onClick={handleRunOnDemandAi}
-              disabled={runningAi}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm shrink-0"
-            >
-              {runningAi ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Analyzing...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Run Gemini AI Analysis</span>
-                </>
-              )}
-            </button>
+            {aiError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">
+                {aiError}
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -468,7 +515,7 @@ export default function ComplaintDetailsPage() {
         {/* Interactive Update Box (Strictly for Staff & Admin) */}
         {(currentRole === "staff" || currentRole === "admin") && (
           <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold">
                   <Wrench className="w-4 h-4" />
@@ -478,15 +525,90 @@ export default function ComplaintDetailsPage() {
                     Technician &amp; Administrator Action Panel
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Update task status, log diagnostic findings, or mark ticket as resolved
+                    Update task status, run Gemini AI diagnostics, or mark ticket as resolved
                   </p>
                 </div>
               </div>
 
-              <span className="text-[11px] bg-slate-800 text-slate-300 px-2.5 py-1 rounded border border-slate-700 capitalize">
-                Role: {currentRole}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRunOnDemandAi}
+                  disabled={runningAi}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors"
+                >
+                  {runningAi ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Asking Gemini...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {complaint.aiAnalysis ? "Re-Analyze with Gemini" : "Analyze with Gemini"}
+                      </span>
+                    </>
+                  )}
+                </button>
+                <span className="text-[11px] bg-slate-800 text-slate-300 px-2.5 py-1 rounded border border-slate-700 capitalize">
+                  Role: {currentRole}
+                </span>
+              </div>
             </div>
+
+            {aiError && (
+              <div className="p-3 bg-rose-500/20 border border-rose-500/40 rounded-xl text-rose-200 text-xs">
+                {aiError}
+              </div>
+            )}
+
+            {aiAcceptedBanner && (
+              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{aiAcceptedBanner}</span>
+              </div>
+            )}
+
+            {complaint.aiAnalysis && (
+              <div className="p-4 rounded-xl bg-slate-800/80 border border-indigo-500/30 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-400" />
+                    <span className="font-bold text-indigo-200">
+                      Gemini AI Diagnostic Assistant
+                    </span>
+                    <span className="text-[10px] uppercase bg-indigo-500/20 text-indigo-200 px-2 py-0.5 rounded border border-indigo-400/30 font-semibold">
+                      {complaint.aiAnalysis.suggestedCategory.replace("_", " ")} •{" "}
+                      {complaint.aiAnalysis.suggestedPriority}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleInsertAiRemark}
+                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-[11px] font-semibold transition-colors"
+                    >
+                      Insert Fix into Remark
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAcceptAiSuggestions}
+                      className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-[11px] font-semibold transition-colors"
+                    >
+                      Accept Priority &amp; Category
+                    </button>
+                  </div>
+                </div>
+                <p className="text-slate-300 leading-relaxed">
+                  <strong className="text-white">Summary:</strong> {complaint.aiAnalysis.summary}
+                </p>
+                <p className="text-slate-300 leading-relaxed">
+                  <strong className="text-white">Suggested Action:</strong>{" "}
+                  {complaint.aiAnalysis.recommendedActions.join(" • ")}
+                </p>
+              </div>
+            )}
 
             {updateSuccess && (
               <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center gap-2">
@@ -530,9 +652,21 @@ export default function ComplaintDetailsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Diagnostic Remark / Resolution Note *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-300">
+                    Diagnostic Remark / Resolution Note *
+                  </label>
+                  {complaint.aiAnalysis && (
+                    <button
+                      type="button"
+                      onClick={handleInsertAiRemark}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Use Gemini Suggested Note</span>
+                    </button>
+                  )}
+                </div>
                 <textarea
                   required
                   rows={2}
