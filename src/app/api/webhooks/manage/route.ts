@@ -65,8 +65,8 @@ export async function POST(req: NextRequest) {
       category: "electrical",
       priority: "high",
       status: event === "complaint.resolved" ? "resolved" : "pending",
-      building: "Sir CV Raman Tech Center",
-      roomNumber: "Room 101",
+      building: "C Block",
+      roomNumber: "C1",
     });
 
     return NextResponse.json({
